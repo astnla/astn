@@ -751,7 +751,7 @@
 
 <script type="module">
 import { db } from "./firebase-config.js";
-import { ref, set, update, onValue, off, get } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-database.js";
+import { ref, set, update, onValue, off, get, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-database.js";
 
 /* ── SESSION CHECK ── */
 const name    = sessionStorage.getItem("fanCamName");
@@ -1090,7 +1090,8 @@ triviaSubmit.addEventListener("click", () => {
   const answer = triviaInput.value.trim();
   if (!answer) return;
   triviaHasSubmitted = true;
-  update(ref(db, `trivia/answers/${userKey}`), { answer, timestamp: Date.now() });
+  // Server time (not the phone clock) so every answer is timed fairly
+  update(ref(db, `trivia/answers/${userKey}`), { answer, timestamp: serverTimestamp() });
   hidePanel(triviaBox);
   showPanel(triviaSubmitted);
 });
@@ -1140,7 +1141,7 @@ function buildPollButtons() {
       update(ref(db, `polls/votes/${userKey}`), {
         optionKey: key,
         label: opt.label,
-        timestamp: Date.now()
+        timestamp: serverTimestamp()
       });
       setTimeout(() => {
         hidePanel(pollBox);
@@ -1321,7 +1322,7 @@ drawSubmit.addEventListener("click", async () => {
   tmp.height = Math.round(drawCanvas.height * scale);
   tmp.getContext("2d").drawImage(drawCanvas, 0, 0, tmp.width, tmp.height);
   const png = tmp.toDataURL("image/png");
-  await set(ref(db, `drawing/submissions/${userKey}`), { data: png, timestamp: Date.now() })
+  await set(ref(db, `drawing/submissions/${userKey}`), { data: png, timestamp: serverTimestamp() })
     .catch(e => console.warn("Drawing submit failed:", e));
   drawOverlay.classList.remove("show");
   drawSubmitted.classList.add("show");
@@ -1859,7 +1860,7 @@ skribblGuess.addEventListener("click", async () => {
       text,
       name: name || userKey,
       guesserKey: userKey,
-      timestamp: Date.now()
+      timestamp: serverTimestamp()
     });
   } catch (e) { /* ignore */ }
   skribblSubmitting = false;

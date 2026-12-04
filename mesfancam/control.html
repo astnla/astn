@@ -651,13 +651,12 @@
 import { db } from "./firebase-config.js";
 import {
   ref, onValue, onChildAdded, onChildChanged, onChildRemoved,
-  update, set, get
+  update, set, get, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-database.js";
 
 /* ── PASSWORD GATE ── */
 // Password stored as SHA-256 hash — plaintext never in source code
-// Current password: manatee2025
-const PW_HASH = "d95fbd477be7025b92ffe6d82e9bf46cbe22f8750c0eda5c3601c344c234958c";
+const PW_HASH = "77a3a8040e6456b5b776add6f2226fd1cae041b987dfe57607be73c6f60fd567";
 
 async function sha256(str) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
@@ -856,6 +855,9 @@ const state = {
   cardRefs: {},
   autoLiveEnabled: false, autoLiveInterval: null,
   revealModeEnabled: false,
+  // Server-time stamp of when each activity was last sent (0 = not sent).
+  // Submissions are timed against these, so "2.2s after sent" is fair for everyone.
+  sentAt: { trivia: 0, polls: 0, drawing: 0, skribbl: 0 },
   autoShown: new Set(),  // userKeys shown in current round; cleared when round completes
   autoLastShown: null,   // most recent userKey shown — prevents back-to-back repeats
   autoRound: 1,          // round number (for logging/debugging)
@@ -931,6 +933,28 @@ function logEvent(type, detail) {
 
 function fmtTime(ts) {
   return ts.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+/* ── ELAPSED TIME ──
+ * fmtElapsed(ms)        → "3.2s", "25.1s", "1m3.4s"
+ * elapsedSince(kind,ts) → that string for a submission stamped `ts`, measured
+ *                         from when `kind` was sent; "" if it can't be worked out.
+ * elapsedNote(kind,ts)  → the same, worded for the session log.
+ */
+function fmtElapsed(ms) {
+  const tenths = Math.max(0, Math.round(ms / 100));
+  const mins   = Math.floor(tenths / 600);
+  const secs   = ((tenths % 600) / 10).toFixed(1);
+  return mins ? `${mins}m${secs}s` : `${secs}s`;
+}
+function elapsedSince(kind, ts) {
+  const sent = state.sentAt[kind];
+  if (typeof ts !== "number" || !sent || ts < sent) return "";
+  return fmtElapsed(ts - sent);
+}
+function elapsedNote(kind, ts) {
+  const el = elapsedSince(kind, ts);
+  return el ? ` — ${el} after sent` : "";
 }
 
 function buildLogText() {
@@ -1187,6 +1211,7 @@ async function activateSkribbl() {
     set(ref(db,"skribbl/hint"),        null),
     set(ref(db,"skribbl/close"),       null),
     set(ref(db,"skribbl/timeEnd"),     null),
+    set(ref(db,"skribbl/startedAt"),   null),
     set(ref(db,"skribbl/liveCanvas"),  null),
     set(ref(db,"skribbl/phase"),       null),
     set(ref(db,"skribbl/prompt"),      { text:"", show:false }),
@@ -1284,7 +1309,7 @@ function sortKey([uid, p]) {
   const correct = answer && state.triviaCorrect && answer.toLowerCase().trim() === state.triviaCorrect;
   const camOn   = !!p?.cameraActive;
 
-  if (correct) return [4, -(state.answers[uid]?.timestamp || 0)]; // correct: sort by time asc
+  if (correct) return [4, (state.answers[uid]?.timestamp || 0)]; // correct: earliest answer first
   if (hasAnswer) return [3, -(p?.joinedAt || 0)];
   if (camOn)    return [2, -(p?.joinedAt || 0)];
   return         [1, -(p?.joinedAt || 0)];
@@ -1441,8 +1466,10 @@ function patchCard(uid) {
   c.pills.innerHTML = pills.join("");
 
   // Status text
-  if (vote)        c.statusText.textContent = `Poll: ${vote}`;
-  else if (answer) c.statusText.textContent = `Answer: ${answer}`;
+  const voteEl   = vote   ? elapsedSince("polls",  state.pollVotes[uid]?.timestamp) : "";
+  const answerEl = answer ? elapsedSince("trivia", state.answers[uid]?.timestamp)   : "";
+  if (vote)        c.statusText.textContent = `Poll: ${vote}${voteEl ? ` · ${voteEl}` : ""}`;
+  else if (answer) c.statusText.textContent = `Answer: ${answer}${answerEl ? ` · ${answerEl}` : ""}`;
   else if (p.cameraActive) c.statusText.textContent = "Ready to go live";
   else c.statusText.textContent = "Camera off";
 
@@ -1749,7 +1776,7 @@ els.sendQuestionBtn.onclick = async () => {
   if (!q || !a) return;
   // Write answer first (hidden), then show question
   await update(ref(db,"trivia"), { correct: { text: a, show: false } });
-  await update(ref(db,"trivia"), { question: { text: q, show: true } });
+  await update(ref(db,"trivia"), { question: { text: q, show: true }, sentAt: serverTimestamp() });
   flashSent(els.sendQuestionBtn);
   els.revealCorrectBtn.classList.remove("disabled");
 };
@@ -1760,7 +1787,7 @@ els.revealCorrectBtn.onclick = async () => {
 };
 
 els.resetTriviaBtn.onclick = async () => {
-  await update(ref(db,"trivia"), { question:{text:"",show:false}, correct:{text:"",show:false}, answers:null });
+  await update(ref(db,"trivia"), { question:{text:"",show:false}, correct:{text:"",show:false}, answers:null, sentAt:null });
   await set(ref(db,"trivia/reveal"), { __reset: Date.now() });
   els.questionInput.value = ""; els.correctInput.value = "";
   els.revealCorrectBtn.classList.add("disabled");
@@ -1800,12 +1827,15 @@ els.sendPollBtn.onclick = async () => {
   const optionsPayload = Object.fromEntries(opts.map((label, i) => [`opt${i+1}`, { label, order: i }]));
   const totalsPayload  = Object.fromEntries(opts.map((_, i) => [`opt${i+1}`, 0]));
   await update(ref(db,"polls"), { options: optionsPayload, votes: null, totals: totalsPayload, status: "open", question: { text: q, show: false } });
-  await update(ref(db,"polls/question"), { text: q, show: true });
+  await Promise.all([
+    update(ref(db,"polls/question"), { text: q, show: true }),
+    set(ref(db,"polls/sentAt"), serverTimestamp()),
+  ]);
   flashSent(els.sendPollBtn);
 };
 
 els.resetPollBtn.onclick = async () => {
-  await update(ref(db,"polls"), { question:{text:"",show:false}, options:null, votes:null, totals:null, status:"idle" });
+  await update(ref(db,"polls"), { question:{text:"",show:false}, options:null, votes:null, totals:null, status:"idle", sentAt:null });
   els.pollQuestion.value = ""; state.draftPollOptions = ["",""]; renderPollDraft(); updatePollSend();
 };
 
@@ -1870,7 +1900,7 @@ els.sendDrawBtn.onclick = async () => {
   const durationSec = parseInt(els.drawDurationSlider.value, 10);
   const startEpoch = Date.now();
   const writes = [
-    update(ref(db,"drawing"), { prompt: { text, show: true } }),
+    update(ref(db,"drawing"), { prompt: { text, show: true }, sentAt: serverTimestamp() }),
   ];
   if (durationSec > 0) {
     // Phones use this to render their own countdown bar
@@ -1928,7 +1958,7 @@ els.timesUpBtn.onclick = async () => {
 };
 els.resetDrawBtn.onclick = async () => {
   stopDrawCountdown();
-  await update(ref(db,"drawing"), { prompt: { text:"", show:false }, submissions: null, reveal: null, timesUp: null, timeEnd: null });
+  await update(ref(db,"drawing"), { prompt: { text:"", show:false }, submissions: null, reveal: null, timesUp: null, timeEnd: null, sentAt: null });
   els.drawPromptInput.value = "";
   els.sendDrawBtn.classList.add("disabled");
   els.timesUpBtn.classList.add("disabled");
@@ -1943,6 +1973,21 @@ els.resetDrawBtn.onclick = async () => {
   });
   Object.keys(state.participants).forEach(patchCard);
 };
+
+/* ── SENT-AT STAMPS ──
+ * Tiny number listeners. Trivia and polls re-patch the cards so the time on
+ * each card is right even if the stamp arrives after the answers (page refresh).
+ */
+onValue(ref(db,"trivia/sentAt"), snap => {
+  state.sentAt.trivia = snap.val() || 0;
+  Object.keys(state.participants).forEach(patchCard);
+});
+onValue(ref(db,"polls/sentAt"), snap => {
+  state.sentAt.polls = snap.val() || 0;
+  Object.keys(state.participants).forEach(patchCard);
+});
+onValue(ref(db,"drawing/sentAt"),    snap => { state.sentAt.drawing = snap.val() || 0; });
+onValue(ref(db,"skribbl/startedAt"), snap => { state.sentAt.skribbl = snap.val() || 0; });
 
 /* ── FIREBASE LISTENERS ── */
 onValue(ref(db,"trivia/mode"), snap => {
@@ -1976,7 +2021,7 @@ onValue(ref(db,"trivia/answers"), snap => {
     if (!prev[uid] && a?.answer) {
       const name = state.participants[uid]?.name || uid;
       const correct = state.triviaCorrect && a.answer.toLowerCase().trim() === state.triviaCorrect;
-      logEvent("trivia", `${name} answered "${a.answer}"${correct ? " ✓ CORRECT" : ""}`);
+      logEvent("trivia", `${name} answered "${a.answer}"${correct ? " ✓ CORRECT" : ""}${elapsedNote("trivia", a.timestamp)}`);
     }
   });
   updateWinnerStat();
@@ -2003,7 +2048,7 @@ onValue(ref(db,"polls/votes"), snap => {
   Object.entries(state.pollVotes).forEach(([uid, v]) => {
     if (!prev[uid] && v?.label) {
       const name = state.participants[uid]?.name || uid;
-      logEvent("poll", `${name} voted "${v.label}"`);
+      logEvent("poll", `${name} voted "${v.label}"${elapsedNote("polls", v.timestamp)}`);
     }
   });
   syncOrder();
@@ -2363,6 +2408,7 @@ async function resetSkribblRound() {
     set(ref(db,"skribbl/hint"),       null),
     set(ref(db,"skribbl/close"),      null),
     set(ref(db,"skribbl/timeEnd"),    null),
+    set(ref(db,"skribbl/startedAt"),  null),
     set(ref(db,"skribbl/leaderboard"),null),
     // Keep skribbl/mode = true so the panel still shows on phones
   ]);
@@ -2410,6 +2456,7 @@ els.startSkribblBtn.onclick = async () => {
     set(ref(db,"skribbl/word"),    word),
     set(ref(db,"skribbl/prompt"),  { text: word, show: true }),
     set(ref(db,"skribbl/timeEnd"), timeEnd),
+    set(ref(db,"skribbl/startedAt"), serverTimestamp()),
   ]);
 
   startHintTimers(word);
@@ -2969,7 +3016,7 @@ onChildAdded(ref(db,"skribbl/guesses"), snap => {
   const guessText = g.text?.toLowerCase().trim() || "";
   const correct = state.skribblWord && guessText === state.skribblWord;
   skribblGuessTotal++;
-  logEvent("skribbl", `${g.name} guessed "${g.text}"${correct ? ` ✓ CORRECT (word: "${state.skribblWord}")` : ""}`);
+  logEvent("skribbl", `${g.name} guessed "${g.text}"${correct ? ` ✓ CORRECT (word: "${state.skribblWord}")` : ""}${elapsedNote("skribbl", g.timestamp)}`);
   if (els.skribblGuessCount) {
     els.skribblGuessCount.textContent = `${skribblGuessTotal} guess${skribblGuessTotal !== 1 ? "es" : ""} submitted`;
   }
@@ -3087,7 +3134,9 @@ onChildAdded(ref(db,"drawing/submissions"),   snap => {
         prompt
       };
     }
-    logEvent("drawing", `${name} submitted their drawing (prompt: "${prompt}")`);
+    // No time on the TIME'S UP placeholders — those aren't real submissions
+    const drawEl = snap.val()?.timesUp ? "" : elapsedNote("drawing", snap.val()?.timestamp);
+    logEvent("drawing", `${name} submitted their drawing (prompt: "${prompt}")${drawEl}`);
     patchCard(snap.key);
   }
 });
