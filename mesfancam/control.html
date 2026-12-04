@@ -271,6 +271,43 @@
 
     .empty { padding: 30px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 18px; }
 
+    /* ── SUBMITTED / WAITING DIVIDER (spans the whole grid row) ── */
+    .grid-divider {
+      grid-column: 1 / -1;
+      display: flex; align-items: center; gap: 12px;
+      padding: 4px 2px;
+      font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase;
+      color: var(--muted);
+    }
+    .grid-divider::before, .grid-divider::after {
+      content: ""; flex: 1; height: 1px; background: rgba(255,255,255,0.22);
+    }
+
+    /* Rank badge for 4th and beyond — a small pill where the medal goes */
+    .rank-badge.rn {
+      display: flex; width: auto; min-width: 28px; padding: 0 8px; border-radius: 999px;
+      background: rgba(10,10,10,0.82); color: #fff;
+      border: 1px solid rgba(255,255,255,0.35); font-size: 11px;
+    }
+
+    /* ── RANKED LIST ROWS (trivia top 3, doodle leaderboard) — same look as the Wordle queue ── */
+    .rank-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; min-height: 32px; }
+    .rank-row {
+      display: flex; align-items: center; gap: 10px;
+      width: 100%; padding: 9px 11px; border-radius: 8px;
+      background: rgba(255,255,255,0.04); border: 1px solid var(--line);
+      font-size: 13px; font-weight: 700; color: white;
+      text-align: left; font-family: inherit; white-space: nowrap;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    button.rank-row { cursor: pointer; }
+    .rank-row.is-live { background: rgba(84,209,138,0.18); border-color: rgba(84,209,138,0.5); }
+    .rank-row.is-dim  { opacity: 0.5; cursor: default; }
+    .rank-row-badge { font-size: 16px; min-width: 1.6em; text-align: center; flex-shrink: 0; }
+    .rank-row-name  { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+    .rank-row-time  { font-size: 12px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .rank-empty { font-size: 12px; color: var(--muted); text-align: center; padding: 8px; }
+
     @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } }
     @media (max-width: 640px) { .stats-row { grid-template-columns: 1fr 1fr; } .pgrid { grid-template-columns: 1fr 1fr; } }
 
@@ -439,6 +476,12 @@
           <div class="reveal-row" style="margin-top:4px;">
             <button id="revealCorrectBtn" class="disabled" style="font-size:12px;">SHOW ANSWER</button>
             <button id="resetTriviaBtn" class="btn-ghost" style="font-size:12px;opacity:0.6;">RESET</button>
+          </div>
+
+          <!-- Fastest correct answers — shown while a question is out. Click a name to put them live. -->
+          <div id="triviaTopArea" style="display:none;">
+            <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin-top:6px;">fastest correct (click to go live)</div>
+            <div id="triviaTopList" class="rank-list"></div>
           </div>
 
         </div>
@@ -858,6 +901,9 @@ const state = {
   // Server-time stamp of when each activity was last sent (0 = not sent).
   // Submissions are timed against these, so "2.2s after sent" is fair for everyone.
   sentAt: { trivia: 0, polls: 0, drawing: 0, skribbl: 0 },
+  skribblLb: [],            // doodle leaderboard as Firebase holds it: [{ userKey, name, rank, ts }]
+  drawPromptActive: false,  // true while a Sketchers prompt is out
+  listLiveUid: null,        // who is live right now (for highlighting list rows)
   autoShown: new Set(),  // userKeys shown in current round; cleared when round completes
   autoLastShown: null,   // most recent userKey shown — prevents back-to-back repeats
   autoRound: 1,          // round number (for logging/debugging)
@@ -1447,12 +1493,17 @@ function patchCard(uid) {
   c.root.classList.toggle("wrong",   !!(answer && state.triviaCorrect && !correct));
 
   // Rank badge
+  // Trivia: correct answers in order. Doodle round: correct guessers in order.
   const winners = getWinners();
-  const rank = winners.findIndex(w => w.uid === uid);
+  const kindNow = viewKind();
+  const rank = kindNow === "skribbl"
+    ? state.skribblLb.findIndex(e => e.userKey === uid)
+    : winners.findIndex(w => w.uid === uid);
   c.rankBadge.className = "rank-badge";
   if (rank === 0) { c.rankBadge.classList.add("r1"); c.rankBadge.textContent = "🥇"; }
   else if (rank === 1) { c.rankBadge.classList.add("r2"); c.rankBadge.textContent = "🥈"; }
   else if (rank === 2) { c.rankBadge.classList.add("r3"); c.rankBadge.textContent = "🥉"; }
+  else if (rank >= 3)  { c.rankBadge.classList.add("rn"); c.rankBadge.textContent = ordinal(rank + 1); }
 
   // Pills
   const pills = [];
@@ -1472,6 +1523,27 @@ function patchCard(uid) {
   else if (answer) c.statusText.textContent = `Answer: ${answer}${answerEl ? ` · ${answerEl}` : ""}`;
   else if (p.cameraActive) c.statusText.textContent = "Ready to go live";
   else c.statusText.textContent = "Camera off";
+
+  // While a Sketchers or doodle round is running, show that round's status instead
+  if (kindNow === "drawing") {
+    const d = state.drawSubmissions[uid];
+    if (d?.data && !d.timesUp) {
+      const el = elapsedSince("drawing", d.timestamp);
+      c.statusText.textContent = `Drawing sent${el ? ` · ${el}` : ""}`;
+    } else {
+      c.statusText.textContent = "Still drawing";
+    }
+  } else if (kindNow === "skribbl") {
+    const e = state.skribblLb.find(x => x.userKey === uid);
+    if (e) {
+      const el = elapsedSince("skribbl", e.ts);
+      c.statusText.textContent = `Guessed it${el ? ` · ${el}` : ""}`;
+    } else if (uid === state.skribblDrawer) {
+      c.statusText.textContent = "Drawing";
+    } else {
+      c.statusText.textContent = "Still guessing";
+    }
+  }
 
   // Go live button
   c.goLiveBtn.disabled = !p.cameraActive;
@@ -1507,6 +1579,122 @@ function patchCard(uid) {
   }
 }
 
+/* ── SUBMISSION VIEW ──
+ * While a round is running, the grid splits in two: everyone who has
+ * submitted (in order, first to last) above a divider, and everyone we're
+ * still waiting on below it. Outside a round — plain fan cam, or after a
+ * reset — viewKind() is null and the grid sorts exactly as it always has.
+ */
+function ordinal(n) {
+  const v = n % 100;
+  if (v >= 11 && v <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10] || "th"}`;
+}
+
+// Which round (if any) is running right now
+function viewKind() {
+  if (state.triviaMode && state.triviaQuestionActive) return "trivia";
+  if (state.pollsMode && Object.keys(state.pollOptions || {}).length) return "polls";
+  if (state.drawMode && state.drawPromptActive) return "drawing";
+  if (state.skribblMode && (state.skribblPhase === "playing" || state.skribblPhase === "results")) return "skribbl";
+  return null;
+}
+
+// → { kind, submitted: [uid, …] in display order } or null when no round is running
+function getSubmissionView() {
+  const kind = viewKind();
+  if (!kind) return null;
+  const here = uid => !!state.participants[uid];
+  const byTs = (a, b) => (a.ts || 0) - (b.ts || 0);
+  let submitted = [];
+  if (kind === "trivia") {
+    // Correct answers first (fastest first), then the rest in the order they came in
+    const all = Object.entries(state.answers)
+      .filter(([uid, a]) => a?.answer && here(uid))
+      .map(([uid, a]) => ({
+        uid, ts: a.timestamp,
+        correct: !!state.triviaCorrect && String(a.answer).toLowerCase().trim() === state.triviaCorrect,
+      }));
+    submitted = [...all.filter(x => x.correct).sort(byTs), ...all.filter(x => !x.correct).sort(byTs)].map(x => x.uid);
+  } else if (kind === "polls") {
+    submitted = Object.entries(state.pollVotes)
+      .filter(([uid, v]) => v?.optionKey && here(uid))
+      .map(([uid, v]) => ({ uid, ts: v.timestamp })).sort(byTs).map(x => x.uid);
+  } else if (kind === "drawing") {
+    // TIME'S UP placeholders are not real drawings — those people still count as waiting
+    submitted = Object.entries(state.drawSubmissions)
+      .filter(([uid, d]) => d?.data && !d.timesUp && here(uid))
+      .map(([uid, d]) => ({ uid, ts: d.timestamp })).sort(byTs).map(x => x.uid);
+  } else if (kind === "skribbl") {
+    submitted = state.skribblLb.map(e => e.userKey).filter(here);
+  }
+  return { kind, submitted };
+}
+
+function dividerLabel(kind, subCount, waiting) {
+  if (kind === "skribbl") {
+    const guessing = waiting.filter(uid => uid !== state.skribblDrawer).length;
+    return guessing ? `${subCount} GOT IT · ${guessing} STILL GUESSING` : "EVERYONE GOT IT";
+  }
+  return waiting.length ? `${subCount} SUBMITTED · WAITING ON ${waiting.length}` : "EVERYONE HAS SUBMITTED";
+}
+
+const gridDivider = document.createElement("div");
+gridDivider.className = "grid-divider";
+
+/* ── RANKED LISTS (left panel) ── */
+const triviaTopArea = document.getElementById("triviaTopArea");
+const triviaTopList = document.getElementById("triviaTopList");
+const RANK_MEDALS   = ["🥇", "🥈", "🥉"];
+
+// One row: badge, name, time. A <button> when clickable, a plain <div> when not.
+function buildRankRow({ badge, name, time, onClick = null, live = false, dim = false }) {
+  const row = document.createElement(onClick ? "button" : "div");
+  if (onClick) { row.type = "button"; row.onclick = onClick; }
+  row.className = "rank-row" + (live ? " is-live" : "") + (dim ? " is-dim" : "");
+  const b = document.createElement("span"); b.className = "rank-row-badge"; b.textContent = badge;
+  const n = document.createElement("span"); n.className = "rank-row-name";  n.textContent = name;
+  const t = document.createElement("span"); t.className = "rank-row-time";  t.textContent = time || "";
+  row.append(b, n, t);
+  return row;
+}
+
+// Trivia: 1st–3rd correct answers under the trivia prompts. Clicking a row is
+// the same write as that person's "go live" button, with the same guards.
+function renderTriviaTop() {
+  if (!triviaTopArea || !triviaTopList) return;
+  const active = state.triviaMode && state.triviaQuestionActive;
+  triviaTopArea.style.display = active ? "" : "none";
+  if (!active) return;
+  const top = getWinners().filter(w => state.participants[w.uid]).slice(0, 3);
+  triviaTopList.innerHTML = "";
+  if (!top.length) {
+    triviaTopList.innerHTML = `<div class="rank-empty">No correct answers yet</div>`;
+    return;
+  }
+  top.forEach((w, i) => {
+    const camOn = !!state.participants[w.uid]?.cameraActive;
+    const el    = elapsedSince("trivia", w.ts);
+    triviaTopList.appendChild(buildRankRow({
+      badge: RANK_MEDALS[i],
+      name:  w.name,
+      time:  camOn ? el : (el ? `${el} · cam off` : "cam off"),
+      live:  state.listLiveUid === w.uid,
+      dim:   !camOn || gameMode,
+      onClick: async () => {
+        if (gameMode) return;                                   // game mode: no live feed
+        if (!state.participants[w.uid]?.cameraActive) return;   // never put a camera-off person live
+        await update(ref(db, "live"), { activeUser: w.uid });
+      },
+    }));
+  });
+}
+
+function renderLists() {
+  renderTriviaTop();
+  renderSkribblLeaderboard();
+}
+
 function syncOrder() {
   const entries = Object.entries(state.participants)
     .sort((a, b) => {
@@ -1517,15 +1705,34 @@ function syncOrder() {
     });
   if (!entries.length) {
     els.grid.innerHTML = `<div class="empty">No participants yet.</div>`;
+    renderLists();
     return;
   }
   const empty = els.grid.querySelector(".empty");
   if (empty) empty.remove();
-  for (const [uid] of entries) {
+
+  // Normal view: the order above. During a round: submitted first, then a
+  // divider, then everyone else in the normal order.
+  let order     = entries.map(([uid]) => uid);
+  let dividerAt = -1; // index the divider sits in front of; -1 = no divider
+  const view = getSubmissionView();
+  if (view && view.submitted.length) {
+    const subSet  = new Set(view.submitted);
+    const waiting = order.filter(uid => !subSet.has(uid));
+    order     = [...view.submitted, ...waiting];
+    dividerAt = view.submitted.length;
+    gridDivider.textContent = dividerLabel(view.kind, view.submitted.length, waiting);
+  }
+  if (dividerAt < 0 && gridDivider.parentNode) gridDivider.remove();
+
+  order.forEach((uid, i) => {
+    if (i === dividerAt) els.grid.appendChild(gridDivider);
     const c = ensureCard(uid);
     patchCard(uid);
     els.grid.appendChild(c.root); // moves existing node — in-place sort, no re-download
-  }
+  });
+  if (dividerAt === order.length) els.grid.appendChild(gridDivider); // everyone has submitted
+  renderLists();
 }
 
 function removeCard(uid) {
@@ -2240,19 +2447,27 @@ function skribblLeaderboardMedals(rank) {
   if (rank === 0) return "🥇";
   if (rank === 1) return "🥈";
   if (rank === 2) return "🥉";
-  return `${rank + 1}`;
+  return ordinal(rank + 1);
 }
 
 function renderSkribblLeaderboard() {
-  if (!skribblLeaderboardEntries.length) {
+  // The local array is the live source during a round. After a control refresh
+  // in results phase it is empty, so fall back to the copy Firebase holds.
+  const entries = skribblLeaderboardEntries.length ? skribblLeaderboardEntries : (state.skribblLb || []);
+  if (!entries.length) {
     els.skribblLeaderboard.innerHTML = `<div style="font-size:12px;color:var(--muted);text-align:center;padding:8px;">No correct guesses yet</div>`;
     return;
   }
-  els.skribblLeaderboard.innerHTML = skribblLeaderboardEntries.map((e, i) => `
-    <div style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:10px;background:rgba(84,209,138,0.10);border:1px solid rgba(84,209,138,0.25);">
-      <span style="font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:16px;flex-shrink:0;min-width:1.5em;text-align:center;">${skribblLeaderboardMedals(i)}</span>
-      <span style="font-size:14px;font-weight:900;flex:1;">${e.name}</span>
-    </div>`).join("");
+  // Rank, name and time-after-start. Not clickable: auto-live and the
+  // spotlight already handle who is on camera during a doodle round.
+  els.skribblLeaderboard.innerHTML = "";
+  entries.forEach((e, i) => {
+    els.skribblLeaderboard.appendChild(buildRankRow({
+      badge: skribblLeaderboardMedals(i),
+      name:  e.name,
+      time:  elapsedSince("skribbl", e.ts),
+    }));
+  });
 }
 
 // Fail-safe one-shot timeout for round-end. The setInterval tick is for visual
@@ -3166,6 +3381,44 @@ updateSendState();
 updatePollSend();
 updateStats();
 updateWinnerStat();
+
+/* ── GRID + LIST REFRESH TRIGGERS ──
+ * Second listeners on paths the page already listens to (Firebase shares one
+ * connection per path, so these cost no extra download). They only ask for a
+ * re-sort; several changes in the same instant collapse into one.
+ */
+let gridSyncQueued = false;
+function queueGridSync() {
+  if (gridSyncQueued) return;
+  gridSyncQueued = true;
+  setTimeout(() => { gridSyncQueued = false; syncOrder(); }, 0);
+}
+["trivia/mode", "trivia/question", "trivia/correct", "polls/mode", "polls/options",
+ "drawing/mode", "skribbl/mode", "skribbl/phase", "skribbl/drawer"]
+  .forEach(path => onValue(ref(db, path), () => queueGridSync()));
+
+onValue(ref(db,"drawing/prompt"), snap => {
+  const d = snap.val() || {};
+  state.drawPromptActive = !!(d.show && d.text);
+  queueGridSync();
+});
+onValue(ref(db,"skribbl/leaderboard"), snap => {
+  const lb = snap.val();
+  const entries = lb ? (Array.isArray(lb) ? lb.filter(Boolean) : Object.values(lb)) : [];
+  entries.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+  state.skribblLb = entries;
+  queueGridSync();
+});
+onChildAdded(ref(db,"drawing/submissions"),   () => queueGridSync());
+onChildChanged(ref(db,"drawing/submissions"), () => queueGridSync());
+onChildRemoved(ref(db,"drawing/submissions"), () => queueGridSync());
+
+// Who is live / whose camera is on — only the trivia list needs repainting for these
+onValue(ref(db,"live/activeUser"), snap => {
+  state.listLiveUid = snap.val() || null;
+  setTimeout(renderTriviaTop, 0);
+});
+onChildChanged(ref(db,"participants"), () => setTimeout(renderTriviaTop, 0));
 
 /* ── REVEAL MODE ── */
 const revealModeRef = ref(db, "meta/revealMode");
