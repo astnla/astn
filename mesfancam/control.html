@@ -804,6 +804,7 @@ let gameMode = false;
 // effect would otherwise switch the spotlight. In game mode it no-ops.
 async function setLiveUserIfAllowed(uid) {
   if (gameMode) return; // suppress — no live feed in game mode
+  markOwnSwitch(uid);
   return update(ref(db, "live"), { activeUser: uid });
 }
 // Also exposed so other code that has its own 'live/activeUser:null' write
@@ -1476,6 +1477,7 @@ function ensureCard(uid) {
   c.goLiveBtn.onclick = async () => {
     if (gameMode) return; // game mode: suppress manual go-live
     if (!state.participants[uid]?.cameraActive) return;
+    markOwnSwitch(uid);
     await update(ref(db, "live"), { activeUser: uid });
   };
   c.toggleRevealBtn.onclick = async () => {
@@ -1761,6 +1763,7 @@ function renderTriviaTop() {
       onClick: async () => {
         if (gameMode) return;                                   // game mode: no live feed
         if (!state.participants[w.uid]?.cameraActive) return;   // never put a camera-off person live
+        markOwnSwitch(w.uid);
         await update(ref(db, "live"), { activeUser: w.uid });
       },
     }));
@@ -1888,6 +1891,11 @@ function pickNextAutoLive() {
 // picked this class" — only a person's pick can AUTO-SHOW a drawing.
 let autoSwitchUid = null;
 
+// Every time THIS page puts a class live it notes who, just before writing.
+// A live change that wasn't noted here came from the anchors' /results page.
+let ownSwitch = { uid: null, at: 0 };
+function markOwnSwitch(uid) { ownSwitch = { uid, at: Date.now() }; }
+
 // Single shared tick function — used by both startAuto and applyAutoDuration
 async function autoTick() {
   // Don't pick a new person while a guesser-spotlight is active.
@@ -1902,6 +1910,7 @@ async function autoTick() {
   state.autoLastShown = next;
   state.autoLiveStartTs = Date.now();
   autoSwitchUid = next;
+  markOwnSwitch(next);
   await update(ref(db, "live"), { activeUser: next });
 }
 
@@ -1987,6 +1996,7 @@ function runSpotlight(userKey, name) {
   state.autoShown.add(userKey);     // pull their auto-live turn forward
   state.autoLastShown = userKey;    // and treat as most-recent for back-to-back guard
   autoSwitchUid = userKey;
+  markOwnSwitch(userKey);
   update(ref(db, "live"), { activeUser: userKey }).catch(() => {});
   logEvent("auto-live", `Spotlight on ${name} (correct guess)`);
 
@@ -2403,6 +2413,16 @@ onValue(ref(db,"live/activeUser"), async snap => {
   } else if (newUser && newUser !== state.currentLiveUser) {
     const fromAuto = newUser === autoSwitchUid;
     autoSwitchUid = null;
+    // Not switched from this page → the anchors tapped a class on /results.
+    // Pause auto-live so the camera stays on the class they chose.
+    const fromHere = ownSwitch.uid === newUser && Date.now() - ownSwitch.at < 5000;
+    ownSwitch = { uid: null, at: 0 };
+    if (!fromHere && state.autoLiveEnabled) {
+      stopAuto();
+      els.autoLiveToggle.checked = false;
+      resultsPausedAuto = false;
+      logEvent("auto-live", "Paused — the anchors picked a class");
+    }
     const d = state.drawSubmissions[newUser];
     const autoShow = state.revealModeEnabled && !fromAuto && state.drawMode && !!d?.data && !d.timesUp;
     await update(ref(db), {
@@ -2701,6 +2721,7 @@ async function enterResultsPhase() {
       set(ref(db,"skribbl/winner"), { userKey: winnerKey, name: lb[0].name, text: state.skribblWord || "" })
     );
     if (!gameMode) {
+      markOwnSwitch(winnerKey);
       ops.push(update(ref(db,"live"), { activeUser: winnerKey }));
     }
   }
@@ -3252,6 +3273,7 @@ async function enterWordleResultsPhase(winnerKey, winnerName, won) {
   // Switch live cam to the winner so they're spotlit during the reveal
   // (skipped in game mode — no live feed to switch)
   if (won && winnerKey && !gameMode) {
+    markOwnSwitch(winnerKey);
     ops.push(update(ref(db,"live"), { activeUser: winnerKey }));
   }
   await Promise.all(ops);
@@ -3653,6 +3675,7 @@ function onResultsRevealed() {
     els.autoLiveToggle.checked = false;
     resultsPausedAuto = true;
   }
+  markOwnSwitch(first.uid);
   update(ref(db, "live"), { activeUser: first.uid }).catch(() => {});
 }
 function onResultsHidden() {
@@ -3663,23 +3686,6 @@ function onResultsHidden() {
   els.autoLiveToggle.checked = true;
   startAuto();
 }
-
-/* ── ANCHORS PICKED A CLASS (on /results) ──
- * Their page stamps anchor/pickAt whenever they tap a class live. Pause
- * auto-live so the camera stays on the class they chose until someone
- * switches away. It stays paused; switch it back on when you want it.
- */
-let anchorPickFirstSnap = true;
-onValue(ref(db,"anchor/pickAt"), snap => {
-  if (anchorPickFirstSnap) { anchorPickFirstSnap = false; return; }
-  if (!snap.val()) return;
-  if (state.autoLiveEnabled) {
-    stopAuto();
-    els.autoLiveToggle.checked = false;
-    resultsPausedAuto = false;
-    logEvent("auto-live", "Paused — the anchors picked a class");
-  }
-});
 
 /* ── AUTO-SHOW (stored at meta/revealMode) ── */
 const revealModeRef = ref(db, "meta/revealMode");

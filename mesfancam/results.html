@@ -623,7 +623,7 @@ function paintPolls() {
  *   AUTO-SHOW off → 1st tap: class goes live (nothing shown — suspense)
  *                   2nd tap: show their drawing · 3rd: hide it …
  *
- * Going live only writes who is live (plus a stamp so control can pause
+ * Going live only writes who is live (written exactly the way control writes it; control notices and pauses
  * auto-live). Whether the drawing shows with it is decided by control, the one
  * decision-maker. If a class's camera is off, or game mode is on, there is no
  * feed to switch to, so a tap just shows / hides the drawing.
@@ -706,7 +706,7 @@ function tapTile(uid) {
   // Not live yet (and able to be): put them live. Control decides whether the
   // drawing shows with it (AUTO-SHOW) and pauses auto-live.
   if (canGoLive && s.live !== uid) {
-    update(ref(db), { "live/activeUser": uid, "anchor/pickAt": serverTimestamp() }).catch(() => {});
+    update(ref(db, "live"), { activeUser: uid }).catch(() => {});
     return;
   }
   // Already live (or no feed to switch to): show / hide their drawing.
