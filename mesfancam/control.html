@@ -283,6 +283,10 @@
       content: ""; flex: 1; height: 1px; background: rgba(255,255,255,0.22);
     }
 
+    /* Extra credit: ⭐ on its own (someone other than 1st), or 🥇⭐ (1st gave the full answer) */
+    .rank-badge.rs   { display: flex; background: var(--gold); color: #000; }
+    .rank-badge.wide { width: auto; padding: 0 6px; border-radius: 999px; }
+
     /* Rank badge for 4th and beyond — a small pill where the medal goes */
     .rank-badge.rn {
       display: flex; width: auto; min-width: 28px; padding: 0 8px; border-radius: 999px;
@@ -473,10 +477,19 @@
             <button id="sendQuestionBtn" class="btn-accent disabled" style="font-size:13px;">SEND</button>
           </div>
 
+          <!-- Optional. The fuller answer (e.g. "Siberian huskies"). It counts as correct;
+               the first class to give it earns the ⭐. Fill it in before pressing SEND. -->
+          <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin-top:2px;">extra credit answer <span style="text-transform:none;letter-spacing:0;opacity:.7;">(optional)</span></div>
+          <input id="extraInput" class="input" placeholder="Type the full answer…" autocomplete="off">
+
           <div class="reveal-row" style="margin-top:4px;">
             <button id="revealCorrectBtn" class="disabled" style="font-size:12px;">SHOW ANSWER</button>
             <button id="resetTriviaBtn" class="btn-ghost" style="font-size:12px;opacity:0.6;">RESET</button>
           </div>
+
+          <!-- Shows the ranked results on the output, puts 1st place live, and hides
+               the question/answer cards. Press again to hide. Reset clears it. -->
+          <button id="revealResultsBtn" class="disabled" style="width:100%;font-size:13px;">REVEAL RESULTS</button>
 
           <!-- Fastest correct answers — shown while a question is out. Click a name to put them live. -->
           <div id="triviaTopArea" style="display:none;">
@@ -759,7 +772,7 @@ turnOffFanCamBtn.addEventListener("click", async () => {
   state.participants = {}; state.selfies = {}; state.answers = {};
   state.pollVotes = {}; state.currentLiveUser = null; state.cardRefs = {};
   els.grid.innerHTML = `<div class="empty">Session ended. Ready for next time.</div>`;
-  els.questionInput.value = ""; els.correctInput.value = "";
+  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = "";
   els.pollQuestion.value = ""; state.draftPollOptions = ["",""]; renderPollDraft();
   updateStats(); updateWinnerStat();
   fanCamOffScreen.classList.add("show");
@@ -878,6 +891,8 @@ const els = {
   sendQuestionBtn:document.getElementById("sendQuestionBtn"),
   revealCorrectBtn:document.getElementById("revealCorrectBtn"),
   resetTriviaBtn: document.getElementById("resetTriviaBtn"),
+  extraInput:       document.getElementById("extraInput"),
+  revealResultsBtn: document.getElementById("revealResultsBtn"),
   pollQuestion:   document.getElementById("pollQuestion"),
   pollOptions:    document.getElementById("pollOptions"),
   addOptionBtn:   document.getElementById("addOptionBtn"),
@@ -904,6 +919,10 @@ const state = {
   skribblLb: [],            // doodle leaderboard as Firebase holds it: [{ userKey, name, rank, ts }]
   drawPromptActive: false,  // true while a Sketchers prompt is out
   listLiveUid: null,        // who is live right now (for highlighting list rows)
+  triviaExtra: "",            // extra credit answer, normalised ("" = none set)
+  triviaCorrectShown: false,  // is the correct answer showing on the output?
+  triviaResultsShown: false,  // is the results panel showing on the output?
+  boardInDb: null,            // trivia/board as Firebase currently holds it
   autoShown: new Set(),  // userKeys shown in current round; cleared when round completes
   autoLastShown: null,   // most recent userKey shown — prevents back-to-back repeats
   autoRound: 1,          // round number (for logging/debugging)
@@ -1323,14 +1342,61 @@ function updateStats() {
   if (!users.length) els.grid.innerHTML = `<div class="empty">No participants yet.</div>`;
 }
 
+/* ── ANSWER MATCHING ──
+ * An answer is right if it matches the correct answer OR the extra credit
+ * answer (the extra credit answer is the fuller, "ultimate" answer).
+ * answerKind → "extra" | "correct" | "wrong"
+ */
+const normAns = s => String(s ?? "").toLowerCase().trim();
+function answerKind(answer) {
+  const a = normAns(answer);
+  if (!a) return "wrong";
+  if (state.triviaExtra && a === state.triviaExtra) return "extra";
+  if (state.triviaCorrect && a === state.triviaCorrect) return "correct";
+  return "wrong";
+}
+
 /* ── WINNER CALCULATION ── */
 // Returns sorted array of { uid, name, ts } for correct answers, ordered by submission time
 function getWinners() {
-  if (!state.triviaCorrect) return [];
+  if (!state.triviaCorrect && !state.triviaExtra) return [];
   return Object.entries(state.answers)
-    .filter(([, a]) => a?.answer?.toLowerCase().trim() === state.triviaCorrect)
+    .filter(([, a]) => a?.answer && answerKind(a.answer) !== "wrong")
     .sort((a, b) => (a[1].timestamp || 0) - (b[1].timestamp || 0))
-    .map(([uid, a]) => ({ uid, name: state.participants[uid]?.name || uid, ts: a.timestamp }));
+    .map(([uid, a]) => ({ uid, name: state.participants[uid]?.name || uid, ts: a.timestamp, extra: answerKind(a.answer) === "extra" }));
+}
+
+/* ── TRIVIA BOARD ──
+ * The ranked list everything displays (cards, the list under the prompts, the
+ * results on the output). Each entry: { uid, name, ts, rank, star, badge }.
+ *
+ *  • Every right answer ranks by time: 🥇 🥈 🥉 4th 5th …
+ *  • The FIRST class to give the extra credit answer earns the star:
+ *      – if that is also 1st place → one row, 🥇⭐
+ *      – otherwise → a ⭐ row directly under 1st, with no number of its own
+ *        (rank: null); everyone else keeps counting 🥈 🥉 4th … without them
+ *  • Later extra credit answers are simply correct and rank normally.
+ */
+function getTriviaBoard() {
+  const winners = getWinners().filter(w => state.participants[w.uid]);
+  if (!winners.length) return [];
+  const ecIdx = winners.findIndex(w => w.extra);          // first extra credit answer, if any
+  const out = [];
+  let n = 0;
+  winners.forEach((w, i) => {
+    if (i === ecIdx && i !== 0) return;                    // the star row is placed under 1st instead
+    n++;
+    const firstWithStar = i === 0 && ecIdx === 0;
+    out.push({
+      uid: w.uid, name: w.name, ts: w.ts, rank: n, star: firstWithStar,
+      badge: firstWithStar ? "🥇⭐" : (n <= 3 ? RANK_MEDALS[n - 1] : ordinal(n)),
+    });
+    if (n === 1 && ecIdx > 0) {
+      const s = winners[ecIdx];
+      out.push({ uid: s.uid, name: s.name, ts: s.ts, rank: null, star: true, badge: "⭐" });
+    }
+  });
+  return out;
 }
 
 function updateWinnerStat() {
@@ -1352,7 +1418,7 @@ function sortKey([uid, p]) {
   const answer  = state.answers[uid]?.answer;
   const vote    = state.pollVotes[uid]?.label;
   const hasAnswer = !!(answer || vote);
-  const correct = answer && state.triviaCorrect && answer.toLowerCase().trim() === state.triviaCorrect;
+  const correct = !!answer && answerKind(answer) !== "wrong";
   const camOn   = !!p?.cameraActive;
 
   if (correct) return [4, (state.answers[uid]?.timestamp || 0)]; // correct: earliest answer first
@@ -1487,23 +1553,31 @@ function patchCard(uid) {
 
   const answer = state.answers[uid]?.answer;
   const vote   = state.pollVotes[uid]?.label;
-  const correct = answer && state.triviaCorrect && answer.toLowerCase().trim() === state.triviaCorrect;
+  const correct = !!answer && answerKind(answer) !== "wrong";
 
   c.root.classList.toggle("correct", !!correct);
   c.root.classList.toggle("wrong",   !!(answer && state.triviaCorrect && !correct));
 
   // Rank badge
-  // Trivia: correct answers in order. Doodle round: correct guessers in order.
-  const winners = getWinners();
+  // Trivia: this class's row on the board (medal, star or number).
+  // Doodle round: correct guessers in order.
   const kindNow = viewKind();
-  const rank = kindNow === "skribbl"
-    ? state.skribblLb.findIndex(e => e.userKey === uid)
-    : winners.findIndex(w => w.uid === uid);
-  c.rankBadge.className = "rank-badge";
-  if (rank === 0) { c.rankBadge.classList.add("r1"); c.rankBadge.textContent = "🥇"; }
-  else if (rank === 1) { c.rankBadge.classList.add("r2"); c.rankBadge.textContent = "🥈"; }
-  else if (rank === 2) { c.rankBadge.classList.add("r3"); c.rankBadge.textContent = "🥉"; }
-  else if (rank >= 3)  { c.rankBadge.classList.add("rn"); c.rankBadge.textContent = ordinal(rank + 1); }
+  let badgeText = "", badgeCls = "";
+  let triviaEntry = null;
+  if (kindNow === "skribbl") {
+    const r = state.skribblLb.findIndex(e => e.userKey === uid);
+    if (r >= 0) { badgeText = r < 3 ? RANK_MEDALS[r] : ordinal(r + 1); badgeCls = r < 3 ? `r${r + 1}` : "rn"; }
+  } else {
+    triviaEntry = getTriviaBoard().find(e => e.uid === uid) || null;
+    if (triviaEntry) {
+      badgeText = triviaEntry.badge;
+      if (triviaEntry.rank === null)   badgeCls = "rs";                                    // ⭐ row
+      else if (triviaEntry.rank <= 3)  badgeCls = `r${triviaEntry.rank}` + (triviaEntry.star ? " wide" : "");
+      else                             badgeCls = "rn";
+    }
+  }
+  c.rankBadge.className = badgeCls ? `rank-badge ${badgeCls}` : "rank-badge";
+  if (badgeCls) c.rankBadge.textContent = badgeText;
 
   // Pills
   const pills = [];
@@ -1513,6 +1587,7 @@ function patchCard(uid) {
   if (answer) {
     pills.push(`<span class="pill-tag ${correct ? "good" : "warn"}">${correct ? "✓ correct" : "✗ wrong"}</span>`);
   }
+  if (triviaEntry?.star) pills.push(`<span class="pill-tag hot">⭐ extra credit</span>`);
   if (vote) pills.push(`<span class="pill-tag hot">voted</span>`);
   c.pills.innerHTML = pills.join("");
 
@@ -1531,7 +1606,8 @@ function patchCard(uid) {
       const el = elapsedSince("drawing", d.timestamp);
       c.statusText.textContent = `Drawing sent${el ? ` · ${el}` : ""}`;
     } else {
-      c.statusText.textContent = "Still drawing";
+      // d.timesUp = the blank TIME'S UP placeholder (their phone never answered)
+      c.statusText.textContent = d?.timesUp ? "No drawing yet" : "Still drawing";
     }
   } else if (kindNow === "skribbl") {
     const e = state.skribblLb.find(x => x.userKey === uid);
@@ -1608,14 +1684,14 @@ function getSubmissionView() {
   const byTs = (a, b) => (a.ts || 0) - (b.ts || 0);
   let submitted = [];
   if (kind === "trivia") {
-    // Correct answers first (fastest first), then the rest in the order they came in
-    const all = Object.entries(state.answers)
-      .filter(([uid, a]) => a?.answer && here(uid))
-      .map(([uid, a]) => ({
-        uid, ts: a.timestamp,
-        correct: !!state.triviaCorrect && String(a.answer).toLowerCase().trim() === state.triviaCorrect,
-      }));
-    submitted = [...all.filter(x => x.correct).sort(byTs), ...all.filter(x => !x.correct).sort(byTs)].map(x => x.uid);
+    // The board order first (1st, the ⭐ if separate, 2nd, 3rd …), then the
+    // wrong answers in the order they came in
+    const board = getTriviaBoard().map(e => e.uid);
+    const onBoard = new Set(board);
+    const wrong = Object.entries(state.answers)
+      .filter(([uid, a]) => a?.answer && here(uid) && !onBoard.has(uid))
+      .map(([uid, a]) => ({ uid, ts: a.timestamp })).sort(byTs).map(x => x.uid);
+    submitted = [...board, ...wrong];
   } else if (kind === "polls") {
     submitted = Object.entries(state.pollVotes)
       .filter(([uid, v]) => v?.optionKey && here(uid))
@@ -1666,7 +1742,7 @@ function renderTriviaTop() {
   const active = state.triviaMode && state.triviaQuestionActive;
   triviaTopArea.style.display = active ? "" : "none";
   if (!active) return;
-  const top = getWinners().filter(w => state.participants[w.uid]).slice(0, 3);
+  const top = getTriviaBoard().filter(e => e.rank === null || e.rank <= 3);   // 1st–3rd + the ⭐ row
   triviaTopList.innerHTML = "";
   if (!top.length) {
     triviaTopList.innerHTML = `<div class="rank-empty">No correct answers yet</div>`;
@@ -1676,7 +1752,7 @@ function renderTriviaTop() {
     const camOn = !!state.participants[w.uid]?.cameraActive;
     const el    = elapsedSince("trivia", w.ts);
     triviaTopList.appendChild(buildRankRow({
-      badge: RANK_MEDALS[i],
+      badge: w.badge,
       name:  w.name,
       time:  camOn ? el : (el ? `${el} · cam off` : "cam off"),
       live:  state.listLiveUid === w.uid,
@@ -1693,6 +1769,8 @@ function renderTriviaTop() {
 function renderLists() {
   renderTriviaTop();
   renderSkribblLeaderboard();
+  paintTriviaButtons();
+  queueBoardPublish();
 }
 
 function syncOrder() {
@@ -1857,7 +1935,10 @@ function applyAutoDuration() {
   }
 }
 
-els.autoLiveToggle.onchange = () => els.autoLiveToggle.checked ? startAuto() : stopAuto();
+els.autoLiveToggle.onchange = () => {
+  resultsPausedAuto = false; // you took over — don't switch it back when results hide
+  els.autoLiveToggle.checked ? startAuto() : stopAuto();
+};
 els.autoDurationSlider.oninput = applyAutoDuration;
 
 /* ── SKRIBBL CORRECT-GUESS SPOTLIGHT ──
@@ -1952,7 +2033,7 @@ els.endSessionBtn.onclick = async () => {
   state.participants = {}; state.selfies = {}; state.answers = {};
   state.pollVotes = {}; state.currentLiveUser = null; state.cardRefs = {};
   els.grid.innerHTML = `<div class="empty">Session ended. Ready for next time.</div>`;
-  els.questionInput.value = ""; els.correctInput.value = "";
+  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = "";
   els.pollQuestion.value = ""; state.draftPollOptions = ["",""]; renderPollDraft();
   updateStats(); updateWinnerStat();
 };
@@ -1981,22 +2062,46 @@ els.sendQuestionBtn.onclick = async () => {
   const q = els.questionInput.value.trim();
   const a = els.correctInput.value.trim();
   if (!q || !a) return;
+  const ec = els.extraInput.value.trim();
+  // Sending while a question is still out (or old answers are still stored):
+  // run the reset first so nothing from the last question carries over.
+  // Firebase applies one page's writes in the order they were made, so the
+  // reset always lands before the new question below.
+  if (state.triviaQuestionActive || Object.keys(state.answers).length) {
+    await update(ref(db,"trivia"), { question:{text:"",show:false}, answers:null, results:null, board:null, sentAt:null });
+    await set(ref(db,"trivia/reveal"), { __reset: Date.now() });
+  }
   // Write answer first (hidden), then show question
-  await update(ref(db,"trivia"), { correct: { text: a, show: false } });
+  await update(ref(db,"trivia"), { correct: { text: a, show: false }, extra: ec ? { text: ec } : null });
   await update(ref(db,"trivia"), { question: { text: q, show: true }, sentAt: serverTimestamp() });
   flashSent(els.sendQuestionBtn);
   els.revealCorrectBtn.classList.remove("disabled");
 };
 
+// Show / hide toggle. Each press writes an explicit "show" or "hide" (never
+// "flip"), so two people pressing at the same moment can't cancel each other.
 els.revealCorrectBtn.onclick = async () => {
+  if (state.triviaCorrectShown) {
+    await update(ref(db,"trivia/correct"), { show: false });
+    return;
+  }
   const a = els.correctInput.value.trim(); if (!a) return;
   await update(ref(db,"trivia"), { correct: { text: a, show: true } });
 };
 
+// Reveal / hide the ranked results on the output. This only writes the flag;
+// the listener further down does the rest (1st place live, auto-live pause),
+// so it behaves the same no matter which page pressed the button.
+els.revealResultsBtn.onclick = async () => {
+  if (state.triviaResultsShown) { await set(ref(db,"trivia/results"), null); return; }
+  if (!getTriviaBoard().length) return;
+  await set(ref(db,"trivia/results"), { show: true });
+};
+
 els.resetTriviaBtn.onclick = async () => {
-  await update(ref(db,"trivia"), { question:{text:"",show:false}, correct:{text:"",show:false}, answers:null, sentAt:null });
+  await update(ref(db,"trivia"), { question:{text:"",show:false}, correct:{text:"",show:false}, answers:null, sentAt:null, extra:null, results:null, board:null });
   await set(ref(db,"trivia/reveal"), { __reset: Date.now() });
-  els.questionInput.value = ""; els.correctInput.value = "";
+  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = "";
   els.revealCorrectBtn.classList.add("disabled");
   updateSendState();
   updateWinnerStat();
@@ -2227,8 +2332,9 @@ onValue(ref(db,"trivia/answers"), snap => {
   Object.entries(state.answers).forEach(([uid, a]) => {
     if (!prev[uid] && a?.answer) {
       const name = state.participants[uid]?.name || uid;
-      const correct = state.triviaCorrect && a.answer.toLowerCase().trim() === state.triviaCorrect;
-      logEvent("trivia", `${name} answered "${a.answer}"${correct ? " ✓ CORRECT" : ""}${elapsedNote("trivia", a.timestamp)}`);
+      const kind = answerKind(a.answer);
+      const correct = kind !== "wrong";
+      logEvent("trivia", `${name} answered "${a.answer}"${correct ? " ✓ CORRECT" : ""}${kind === "extra" ? " ⭐ EXTRA CREDIT ANSWER" : ""}${elapsedNote("trivia", a.timestamp)}`);
     }
   });
   updateWinnerStat();
@@ -3397,6 +3503,12 @@ function queueGridSync() {
  "drawing/mode", "skribbl/mode", "skribbl/phase", "skribbl/drawer"]
   .forEach(path => onValue(ref(db, path), () => queueGridSync()));
 
+// Refresh recovery: if this page loads while an activity is running, reopen
+// that activity's panel on the left (doodle and Wordle already did this).
+onValue(ref(db,"trivia/mode"),  snap => { if (snap.val() === true) setTool("trivia"); });
+onValue(ref(db,"polls/mode"),   snap => { if (snap.val() === true) setTool("polls"); });
+onValue(ref(db,"drawing/mode"), snap => { if (snap.val() === true) setTool("draw"); });
+
 onValue(ref(db,"drawing/prompt"), snap => {
   const d = snap.val() || {};
   state.drawPromptActive = !!(d.show && d.text);
@@ -3419,6 +3531,128 @@ onValue(ref(db,"live/activeUser"), snap => {
   setTimeout(renderTriviaTop, 0);
 });
 onChildChanged(ref(db,"participants"), () => setTimeout(renderTriviaTop, 0));
+onChildRemoved(ref(db,"participants"), () => queueGridSync());
+onValue(ref(db,"trivia/sentAt"), () => queueGridSync());
+
+/* ── EXTRA CREDIT ANSWER ── */
+onValue(ref(db,"trivia/extra"), snap => {
+  const v = snap.val() || {};
+  state.triviaExtra = v.text ? normAns(v.text) : "";
+  if (v.text && document.activeElement !== els.extraInput) els.extraInput.value = v.text;
+  updateWinnerStat();
+  queueGridSync();
+});
+
+/* ── SHOW / HIDE ANSWER — button follows what Firebase says is showing ── */
+onValue(ref(db,"trivia/correct"), snap => {
+  state.triviaCorrectShown = snap.val()?.show === true;
+  paintTriviaButtons();
+});
+
+function paintTriviaButtons() {
+  els.revealCorrectBtn.textContent = state.triviaCorrectShown ? "HIDE ANSWER" : "SHOW ANSWER";
+  const shown     = state.triviaResultsShown;
+  const canReveal = state.triviaMode && state.triviaQuestionActive && getTriviaBoard().length > 0;
+  els.revealResultsBtn.textContent = shown ? "HIDE RESULTS" : "REVEAL RESULTS";
+  els.revealResultsBtn.classList.toggle("disabled",   !shown && !canReveal);   // needs at least one right answer
+  els.revealResultsBtn.classList.toggle("btn-accent", !shown && canReveal);
+}
+
+/* ── TRIVIA BOARD → FIREBASE ──
+ * Control is the brain: it works out the ranking and publishes it as one small
+ * list at trivia/board. The output's results panel (and the anchors' page)
+ * only display that list. It is rewritten only when it actually changes.
+ *
+ * Nothing is published for the first moments after this page loads, so a
+ * refresh mid-question can't wipe a good board before the data has arrived.
+ */
+const BOARD_BOOT_HOLD_MS = 2500;
+const boardBootAt = performance.now();
+let boardDbLoaded = false;
+let boardPublishTimer = null;
+
+function stableJson(v) {
+  return JSON.stringify(v, (k, val) =>
+    (val && typeof val === "object" && !Array.isArray(val))
+      ? Object.fromEntries(Object.keys(val).sort().map(key => [key, val[key]]))
+      : val) ?? "null";
+}
+function buildBoardPayload() {
+  const list = getTriviaBoard().map(e => {
+    const row = { uid: e.uid, name: e.name, badge: e.badge, rank: e.rank || 0, star: !!e.star };
+    const el = elapsedSince("trivia", e.ts);
+    if (el) { row.time = el; row.ms = e.ts - state.sentAt.trivia; }
+    return row;
+  });
+  const answered = Object.entries(state.answers).filter(([uid, a]) => a?.answer && state.participants[uid]).length;
+  const payload = { answered, total: Object.keys(state.participants).length };
+  if (list.length) payload.list = list;
+  return payload;
+}
+function queueBoardPublish() {
+  if (boardPublishTimer) return;
+  const wait = Math.max(0, BOARD_BOOT_HOLD_MS - (performance.now() - boardBootAt));
+  boardPublishTimer = setTimeout(() => { boardPublishTimer = null; publishTriviaBoard(); }, wait);
+}
+function publishTriviaBoard() {
+  if (!boardDbLoaded) return; // the trivia/board listener re-queues us once it has loaded
+  const active = state.triviaMode && state.triviaQuestionActive;
+  const target = active ? buildBoardPayload() : null;
+  if (stableJson(target) !== stableJson(state.boardInDb)) {
+    set(ref(db,"trivia/board"), target).catch(() => {});
+  }
+  // No question out (reset, new activity, new question on its way) → results can't stay up
+  if (!active && state.triviaResultsShown) set(ref(db,"trivia/results"), null).catch(() => {});
+  paintTriviaButtons();
+}
+onValue(ref(db,"trivia/board"), snap => {
+  state.boardInDb = snap.val();
+  boardDbLoaded = true;
+  queueBoardPublish();
+});
+
+/* ── REVEAL RESULTS — what happens when the flag turns on or off ──
+ * Runs here in control whichever page pressed the button.
+ *   ON : put 1st place live and pause auto-live so the camera stays on them.
+ *        If 1st place's camera is off: results still show, but who is live and
+ *        auto-live are left alone. In game mode there is no live feed, so
+ *        nothing is switched.
+ *   OFF: put auto-live back the way it was — only if showing the results is
+ *        what paused it.
+ * The first value after a page load is only recorded, never acted on, so a
+ * control refresh while results are up doesn't yank the camera.
+ */
+let resultsPausedAuto = false;
+let resultsFirstSnap  = true;
+onValue(ref(db,"trivia/results"), snap => {
+  const shown = snap.val()?.show === true;
+  const was   = state.triviaResultsShown;
+  state.triviaResultsShown = shown;
+  if (resultsFirstSnap) { resultsFirstSnap = false; paintTriviaButtons(); return; }
+  if (shown && !was) onResultsRevealed();
+  if (!shown && was) onResultsHidden();
+  paintTriviaButtons();
+});
+function onResultsRevealed() {
+  logEvent("trivia", "Results revealed");
+  if (gameMode) return;
+  const first = getTriviaBoard()[0];
+  if (!first || !state.participants[first.uid]?.cameraActive) return;
+  if (state.autoLiveEnabled) {
+    stopAuto();
+    els.autoLiveToggle.checked = false;
+    resultsPausedAuto = true;
+  }
+  update(ref(db, "live"), { activeUser: first.uid }).catch(() => {});
+}
+function onResultsHidden() {
+  logEvent("trivia", "Results hidden");
+  if (!resultsPausedAuto) return;
+  resultsPausedAuto = false;
+  if (gameMode) return;
+  els.autoLiveToggle.checked = true;
+  startAuto();
+}
 
 /* ── REVEAL MODE ── */
 const revealModeRef = ref(db, "meta/revealMode");

@@ -1475,6 +1475,133 @@ html, body {
       width: 0%;
     }
 
+    /* ── TRIVIA RESULTS PANEL ──
+       Slides in from the right, the same size and position as the drawing
+       panel. Shown only while trivia/results/show is true. */
+    #resultsPanel {
+      flex-shrink: 1;
+      align-self: flex-start;
+      min-width: 0;
+      max-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: clamp(14px, 2.5vh, 40px) 0 clamp(14px, 2.5vh, 40px);
+      margin-left: clamp(12px, 1.8vw, 28px);
+      transform: translateX(calc(100% + clamp(12px, 1.8vw, 28px)));
+      opacity: 0;
+      pointer-events: none;
+      transition:
+        transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity   0.4s ease,
+        margin-left 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+      width: 0;
+      overflow: hidden;
+    }
+    #resultsPanel.show {
+      transform: translateX(0);
+      opacity: 1;
+      pointer-events: auto;
+      width: min(56vh, calc(100vw - clamp(48px, 8vw, 160px)));
+      max-width: calc(100vw - min(56vh, calc(100vw - clamp(48px, 8vw, 160px))) - clamp(16px, 2vw, 36px) - clamp(28px, 4vw, 60px));
+      overflow: visible;
+    }
+    #resultsPanel:not(.show) { margin-left: 0; }
+    .stage.results-open .column {
+      transform: translateX(calc(-1 * clamp(16px, 2vw, 36px)));
+    }
+    #resultsPanelCard {
+      background: var(--card);
+      border: 1px solid rgba(255,255,255,0.10);
+      border-radius: clamp(10px, 1.2vh, 16px);
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      box-shadow: 0 12px 48px rgba(0,0,0,0.4);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: clamp(12px, 1.8vh, 24px) clamp(12px, 1.6vh, 22px);
+      gap: clamp(8px, 1.1vh, 14px);
+    }
+    #resultsPanelEyebrow {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 900;
+      font-size: clamp(12px, 1.6vh, 18px);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.55);
+      flex-shrink: 0;
+    }
+    .results-rows {
+      display: flex;
+      flex-direction: column;
+      gap: clamp(5px, 0.8vh, 10px);
+      width: 100%;
+    }
+    #resultsPanelRows { flex: 1; min-height: 0; overflow: hidden; }
+    .result-row {
+      display: flex;
+      align-items: center;
+      gap: clamp(8px, 1.1vh, 14px);
+      padding: clamp(7px, 1.1vh, 14px) clamp(10px, 1.4vh, 18px);
+      border-radius: clamp(6px, 0.8vh, 12px);
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.12);
+      flex-shrink: 0;
+      animation: resultRowIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .result-row.first { background: rgba(255,215,0,0.14); border-color: rgba(255,215,0,0.45); }
+    .result-row.star  { background: rgba(255,215,0,0.07); border-color: rgba(255,215,0,0.28); }
+    .result-badge {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 900;
+      font-size: clamp(15px, 2.2vh, 28px);
+      line-height: 1.1;
+      min-width: 2.3em;
+      text-align: center;
+      flex-shrink: 0;
+    }
+    .result-name {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 900;
+      font-size: clamp(15px, 2.2vh, 28px);
+      line-height: 1.1;
+      text-transform: uppercase;
+      text-align: left;
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .result-time {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 700;
+      font-size: clamp(13px, 1.9vh, 24px);
+      color: rgba(255,255,255,0.7);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .results-empty {
+      font-family: "Barlow Condensed", sans-serif;
+      font-size: clamp(11px, 1.3vh, 15px);
+      letter-spacing: 0.1em;
+      color: rgba(255,255,255,0.35);
+      text-align: center;
+      padding: clamp(8px, 1.2vh, 14px) 0;
+    }
+    @keyframes resultRowIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to   { opacity: 1; transform: none; }
+    }
+    /* While results are up they replace the question / answer / class-answer
+       cards. The cards are only collapsed, not cleared, so hiding the results
+       brings back whatever was showing. */
+    body.trivia-results #infoPanel { max-height: 0 !important; margin-top: 0 !important; }
+    body.trivia-results #gmTriviaQuestion,
+    body.trivia-results #gmTriviaAnswer,
+    body.trivia-results #gmTriviaClass { grid-template-rows: 0fr !important; opacity: 0 !important; }
+    /* Game mode has no feed to sit beside — the centred results card is used instead */
+    body.game-mode #resultsPanel { display: none !important; }
+
     /* ── ANIMATIONS ── */
     @keyframes breathe   { 0%,100%{opacity:.4;} 50%{opacity:1;} }
     @keyframes livePulse { 0%,100%{transform:scale(1);opacity:1;} 50%{transform:scale(.4);opacity:.4;} }
@@ -1656,6 +1783,13 @@ html, body {
             <div class="gm-divider"></div>
             <div class="gm-eyebrow" id="gmTriviaClassEyebrow">ANSWER</div>
             <div class="gm-body" id="gmTriviaClassText"></div>
+          </div>
+        </div>
+        <!-- TRIVIA RESULTS (game mode) — replaces the question/answer cards while results are revealed -->
+        <div class="gm-card" id="gmTriviaResults">
+          <div class="gm-card-inner">
+            <div class="gm-eyebrow">RESULTS</div>
+            <div class="results-rows" id="gmTriviaResultsRows"></div>
           </div>
         </div>
         <!-- POLLS template — same question pattern + horizontal vote bars -->
@@ -1861,6 +1995,19 @@ html, body {
       </div>
       <div id="wordleGrid"></div>
       <div id="wordleKeyboard"></div>
+    </div>
+  </div>
+
+  <!-- ─── TRIVIA RESULTS side panel ─── slides in from the right when results are revealed -->
+  <div id="resultsPanel">
+    <div class="header" aria-hidden="true" style="visibility:hidden;pointer-events:none;">
+      <div class="header-accent"></div>
+      <img src="assets/mestv.png" alt="">
+      <div class="header-title">MANATEE CAM</div>
+    </div>
+    <div id="resultsPanelCard">
+      <div id="resultsPanelEyebrow">🏆 RESULTS</div>
+      <div class="results-rows" id="resultsPanelRows"></div>
     </div>
   </div>
 
@@ -2152,10 +2299,83 @@ function stopStream() {
   setTimeout(() => { if (!streamOn) liveImage.src = ""; }, 500);
 }
 
+/* ── TRIVIA RESULTS ──
+ * Control publishes the ranked list at trivia/board and a show/hide flag at
+ * trivia/results. This page only draws what it is given.
+ */
+const resultsPanel        = document.getElementById("resultsPanel");
+const resultsPanelRows    = document.getElementById("resultsPanelRows");
+const gmTriviaResults     = document.getElementById("gmTriviaResults");
+const gmTriviaResultsRows = document.getElementById("gmTriviaResultsRows");
+const triviaResultsRef    = ref(db, "trivia/results");
+const triviaBoardRef      = ref(db, "trivia/board");
+const RESULTS_MAX_ROWS    = 10;   // what fits in the panel
+let triviaResultsShown = false;
+let triviaBoardList    = [];
+
+function fillResultRow(row, e) {
+  row.classList.toggle("first", e.rank === 1);
+  row.classList.toggle("star",  !e.rank && !!e.star);
+  row.children[0].textContent = e.badge || "";
+  row.children[1].textContent = e.name  || "";
+  row.children[2].textContent = e.time  || "";
+}
+// Keyed update: rows already on screen stay put (no re-animation); a new row
+// slides in at its place — e.g. the ⭐ row arriving between 1st and 2nd.
+function renderResultsInto(container, list) {
+  if (!container) return;
+  if (!list.length) {
+    container.innerHTML = `<div class="results-empty">NO CORRECT ANSWERS YET</div>`;
+    return;
+  }
+  const empty = container.querySelector(".results-empty");
+  if (empty) empty.remove();
+  const existing = new Map([...container.querySelectorAll(".result-row")].map(r => [r.dataset.uid, r]));
+  let cursor = container.firstElementChild;
+  for (const e of list) {
+    let row = existing.get(String(e.uid));
+    if (row) {
+      existing.delete(String(e.uid));
+    } else {
+      row = document.createElement("div");
+      row.className = "result-row";
+      row.dataset.uid = String(e.uid);
+      for (const cls of ["result-badge", "result-name", "result-time"]) {
+        const s = document.createElement("span"); s.className = cls; row.appendChild(s);
+      }
+    }
+    fillResultRow(row, e);
+    if (row === cursor) cursor = cursor.nextElementSibling;
+    else container.insertBefore(row, cursor);
+  }
+  for (const r of existing.values()) r.remove();
+}
+function paintTriviaResults() {
+  const list = triviaBoardList.slice(0, RESULTS_MAX_ROWS);
+  renderResultsInto(resultsPanelRows, list);
+  renderResultsInto(gmTriviaResultsRows, list);
+  const show = triviaOn && triviaResultsShown;
+  document.body.classList.toggle("trivia-results", show);
+  resultsPanel.classList.toggle("show", show);
+  stage.classList.toggle("results-open", show);
+  if (show) gmShow(gmTriviaResults, "trivia-results");
+  else      gmHide(gmTriviaResults, "trivia-results");
+}
+
 /* ── TRIVIA ── */
 function startTrivia() {
   if (triviaOn) return;
   triviaOn = true;
+  // Results flag + ranked list (two tiny listeners, removed again in stopTrivia)
+  onValue(triviaResultsRef, snap => {
+    triviaResultsShown = snap.val()?.show === true;
+    paintTriviaResults();
+  });
+  onValue(triviaBoardRef, snap => {
+    const l = (snap.val() || {}).list;
+    triviaBoardList = l ? (Array.isArray(l) ? l.filter(Boolean) : Object.values(l)) : [];
+    paintTriviaResults();
+  });
   let triviaWasShown = false;
   let triviaFirstSnap = true; // skip the first snap so sent.mp3 doesn't replay on output refresh
   onValue(triviaQRef, snap => {
@@ -2351,6 +2571,10 @@ function stopTrivia() {
   if (!triviaOn) return;
   triviaOn = false;
   off(triviaQRef); off(triviaCRef); off(revealRef);
+  off(triviaResultsRef); off(triviaBoardRef);
+  triviaResultsShown = false;
+  triviaBoardList = [];
+  paintTriviaResults();
   // Cancel any pending debounced hide so the class-answer card doesn't linger
   // for the full 600ms after a reset.
   if (triviaRevealHideTimer) { clearTimeout(triviaRevealHideTimer); triviaRevealHideTimer = null; }
