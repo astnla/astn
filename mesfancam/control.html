@@ -678,9 +678,9 @@
           <div class="participant-sub" id="memberSub">waiting for people to join</div>
         </div>
         <div class="participant-bar-right">
-          <label class="auto-pill" id="revealPill">
+          <label class="auto-pill" id="revealPill" title="AUTO-SHOW (Sketchers)&#10;&#10;ON: when you or the anchors put a class live, their drawing shows on screen straight away. Picking the next class swaps to their drawing.&#10;&#10;OFF: going live never shows a drawing. You show each one yourself — use this to build suspense.&#10;&#10;Auto Live's own rotation never shows a drawing either way, and trivia answers are never shown automatically.">
             <input class="switch" type="checkbox" id="revealModeToggle">
-            REVEAL MODE
+            AUTO-SHOW
           </label>
           <label class="auto-pill" id="autoPill">
             <input class="switch" type="checkbox" id="autoLiveToggle">
@@ -759,6 +759,7 @@ turnOffFanCamBtn.addEventListener("click", async () => {
   await Promise.all([
     set(fanCamOnRef, false),
     set(ref(db,"meta/gameMode"), false), // reset game mode for next session
+    set(ref(db,"meta/revealMode"), true), // AUTO-SHOW back to its default (on) for next session
     set(ref(db,"participants"), null),
     set(ref(db,"selfies"), null),
     set(ref(db,"live"), null),
@@ -1882,6 +1883,11 @@ function pickNextAutoLive() {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+// The class auto-live (or the doodle spotlight) is about to put live. The
+// live listener uses it to tell "auto-live rotated" apart from "a person
+// picked this class" — only a person's pick can AUTO-SHOW a drawing.
+let autoSwitchUid = null;
+
 // Single shared tick function — used by both startAuto and applyAutoDuration
 async function autoTick() {
   // Don't pick a new person while a guesser-spotlight is active.
@@ -1895,6 +1901,7 @@ async function autoTick() {
   state.autoShown.add(next);
   state.autoLastShown = next;
   state.autoLiveStartTs = Date.now();
+  autoSwitchUid = next;
   await update(ref(db, "live"), { activeUser: next });
 }
 
@@ -1979,6 +1986,7 @@ function runSpotlight(userKey, name) {
   state.spotlightActive = true;
   state.autoShown.add(userKey);     // pull their auto-live turn forward
   state.autoLastShown = userKey;    // and treat as most-recent for back-to-back guard
+  autoSwitchUid = userKey;
   update(ref(db, "live"), { activeUser: userKey }).catch(() => {});
   logEvent("auto-live", `Spotlight on ${name} (correct guess)`);
 
@@ -2023,6 +2031,7 @@ els.endSessionBtn.onclick = async () => {
     set(ref(db,"selfies"), null),
     set(ref(db,"live"), null),
     set(ref(db,"meta/gameMode"), false), // reset game mode for next session
+    set(ref(db,"meta/revealMode"), true), // AUTO-SHOW back to its default (on) for next session
     set(ref(db,"trivia"), { mode:false, question:{text:"",show:false}, correct:{text:"",show:false}, answers:null, reveal:null }),
     set(ref(db,"polls"),  { mode:false, question:{text:"",show:false}, options:null, votes:null, totals:null, status:"idle" }),
     set(ref(db,"meta/resetFlag"), Date.now()),
@@ -2376,29 +2385,30 @@ onValue(ref(db,"polls/votes"), snap => {
 });
 
 onValue(ref(db,"polls/totals"),    snap => { state.pollTotals = snap.val() || {}; });
+/* Who is live changed.
+ *  • Whatever answer/drawing was showing for the previous class is cleared.
+ *  • AUTO-SHOW on + Sketchers running + a PERSON picked this class (you, or
+ *    the anchors on their page) + they sent a real drawing → that drawing
+ *    goes up in the same write, so the output swaps straight to it.
+ *  • Auto-live's own rotation and the doodle spotlight never show a drawing.
+ *  • Trivia answers are never shown automatically.
+ * The first value after this page loads is only recorded, so refreshing
+ * control doesn't clear or change what is on screen.
+ */
+let liveFirstSnap = true;
 onValue(ref(db,"live/activeUser"), async snap => {
   const newUser = snap.val() || null;
-  if (newUser && newUser !== state.currentLiveUser) {
-    if (state.revealModeEnabled) {
-      // Reveal mode on — check what was showing and carry intent to the new person
-      const drawWasRevealed = state.currentLiveUser && state.drawReveals[state.currentLiveUser]?.show === true;
-      const triviaWasRevealed = state.currentLiveUser && state.reveals[state.currentLiveUser]?.show === true;
-      await Promise.all([
-        set(ref(db, "trivia/reveal"), null),
-        set(ref(db, "drawing/reveal"), null),
-      ]);
-      if (drawWasRevealed && state.drawSubmissions[newUser]?.data) {
-        await set(ref(db, `drawing/reveal/${newUser}`), { show: true });
-      } else if (triviaWasRevealed && state.answers[newUser]?.answer) {
-        await set(ref(db, `trivia/reveal/${newUser}`), { show: true });
-      }
-    } else {
-      // Reveal mode off — always clear, teacher reveals manually for suspense
-      await Promise.all([
-        set(ref(db, "trivia/reveal"), null),
-        set(ref(db, "drawing/reveal"), null),
-      ]);
-    }
+  if (liveFirstSnap) {
+    liveFirstSnap = false;
+  } else if (newUser && newUser !== state.currentLiveUser) {
+    const fromAuto = newUser === autoSwitchUid;
+    autoSwitchUid = null;
+    const d = state.drawSubmissions[newUser];
+    const autoShow = state.revealModeEnabled && !fromAuto && state.drawMode && !!d?.data && !d.timesUp;
+    await update(ref(db), {
+      "trivia/reveal":  null,
+      "drawing/reveal": autoShow ? { [newUser]: { show: true } } : null,
+    });
   }
   state.currentLiveUser = newUser;
   updateStats();
@@ -3654,7 +3664,24 @@ function onResultsHidden() {
   startAuto();
 }
 
-/* ── REVEAL MODE ── */
+/* ── ANCHORS PICKED A CLASS (on /results) ──
+ * Their page stamps anchor/pickAt whenever they tap a class live. Pause
+ * auto-live so the camera stays on the class they chose until someone
+ * switches away. It stays paused; switch it back on when you want it.
+ */
+let anchorPickFirstSnap = true;
+onValue(ref(db,"anchor/pickAt"), snap => {
+  if (anchorPickFirstSnap) { anchorPickFirstSnap = false; return; }
+  if (!snap.val()) return;
+  if (state.autoLiveEnabled) {
+    stopAuto();
+    els.autoLiveToggle.checked = false;
+    resultsPausedAuto = false;
+    logEvent("auto-live", "Paused — the anchors picked a class");
+  }
+});
+
+/* ── AUTO-SHOW (stored at meta/revealMode) ── */
 const revealModeRef = ref(db, "meta/revealMode");
 els.revealModeToggle.onchange = async () => {
   const on = els.revealModeToggle.checked;
@@ -3663,7 +3690,10 @@ els.revealModeToggle.onchange = async () => {
   await set(revealModeRef, on);
 };
 onValue(revealModeRef, snap => {
-  const on = snap.val() === true;
+  // AUTO-SHOW defaults to ON: if it has never been set, switch it on in
+  // Firebase so the output and the anchors' page agree.
+  if (snap.val() === null) set(revealModeRef, true).catch(() => {});
+  const on = snap.val() !== false;
   state.revealModeEnabled = on;
   els.revealModeToggle.checked = on;
   els.revealPill.classList.toggle("on", on);

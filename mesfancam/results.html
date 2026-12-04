@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <title>RESULTS</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"/>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800;900&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    /* ─────────────────────────────────────────────────────────────────────
+       MANATEE RESULTS — the anchors' page.
+
+       This page is a DISPLAY with a few buttons. It never works anything out
+       itself: the control page ranks the answers, counts the votes and judges
+       the guesses, and this page shows what control publishes. Control must be
+       open for anything here to update.
+
+       It never reads the live camera feed or the selfies — only small text
+       data, plus each Sketchers drawing once.
+
+       Look: the same language as the output's game mode — shifting colour
+       background, dark glass card, Barlow Condensed.
+       ───────────────────────────────────────────────────────────────────── */
+    :root {
+      --red:  #DA1A32;
+      --card: rgba(0, 0, 0, 0.55);
+      --line: rgba(255, 255, 255, 0.12);
+      --muted: rgba(255, 255, 255, 0.55);
+      --good: #54d18a;
+      --gold: #FFD700;
+    }
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      min-height: 100%;
+      font-family: "DM Sans", sans-serif;
+      color: #fff;
+      background: #ff0033;
+      animation: bgShift 30s linear infinite;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none;
+    }
+    @keyframes bgShift {
+      0%   { background-color: #ff0033; }
+      16%  { background-color: #ff6600; }
+      32%  { background-color: #fff700; }
+      48%  { background-color: #33ff9c; }
+      64%  { background-color: #3341ff; }
+      80%  { background-color: #ff00f7; }
+      100% { background-color: #ff0033; }
+    }
+
+    /* ── PAGE ── */
+    .page {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      padding:
+        max(18px, env(safe-area-inset-top))
+        max(14px, env(safe-area-inset-right))
+        max(22px, env(safe-area-inset-bottom))
+        max(14px, env(safe-area-inset-left));
+    }
+
+    /* ── WORDMARK (matches the output header) ── */
+    .wordmark { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
+    .header-accent { width: 3px; height: 28px; background: var(--red); border-radius: 2px; flex-shrink: 0; }
+    .wordmark img { width: 36px; height: 36px; object-fit: contain; border-radius: 8px; }
+    .header-title {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 800; font-size: 26px; line-height: 1; text-transform: uppercase;
+    }
+    /* Who is live right now */
+    #liveChip {
+      display: none; align-items: center; gap: 6px;
+      margin-left: 6px; padding: 5px 11px; border-radius: 6px;
+      background: var(--red);
+      font-family: "Barlow Condensed", sans-serif; font-weight: 900; font-size: 15px;
+      text-transform: uppercase; white-space: nowrap;
+    }
+    #liveChip.show { display: inline-flex; }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: livePulse 1s ease-in-out infinite; }
+    @keyframes livePulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.4); opacity: .4; } }
+
+    /* ── THE CARD ── */
+    .card {
+      width: 100%;
+      max-width: 760px;
+      background: var(--card);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
+      box-shadow: 0 12px 48px rgba(0, 0, 0, 0.4);
+      padding: clamp(16px, 3.4vw, 30px);
+    }
+    .view { display: none; flex-direction: column; gap: 14px; }
+    .view.show { display: flex; animation: fadeUp 0.35s ease both; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+    .eyebrow {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 900; font-size: 14px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--muted); text-align: center;
+    }
+    .headline {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 700; font-size: clamp(24px, 5vw, 38px); line-height: 1.2; text-transform: uppercase;
+      text-align: center; overflow-wrap: break-word;
+    }
+    .divider { height: 1px; width: 60%; align-self: center; background: rgba(255, 255, 255, 0.15); }
+    .waiting {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 700; font-size: 16px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.45); text-align: center; padding: 18px 0;
+      animation: breathe 2s ease-in-out infinite;
+    }
+    @keyframes breathe { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+    .count {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 700; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase;
+      color: var(--muted); text-align: center;
+    }
+
+    /* ── PRIVATE ANSWER BOX (trivia) — only this page sees it until it's shown ── */
+    .private {
+      border: 1px dashed rgba(255, 255, 255, 0.28);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .private-tag {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 800; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.5);
+    }
+    .private-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .private-label {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 800; font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase;
+      color: var(--muted); min-width: 108px;
+    }
+    .private-value {
+      font-family: "Barlow Condensed", sans-serif;
+      font-weight: 900; font-size: clamp(20px, 4.2vw, 28px); text-transform: uppercase; line-height: 1.15;
+      overflow-wrap: anywhere;
+    }
+
+    /* ── BUTTONS ── */
+    .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .rbtn {
+      flex: 1 1 200px;
+      min-height: 54px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 2px solid rgba(255, 255, 255, 0.4);
+      background: rgba(255, 255, 255, 0.10);
+      color: #fff;
+      font-family: "Barlow Condensed", sans-serif; font-weight: 900; font-size: 19px; letter-spacing: 0.04em;
+      text-transform: uppercase;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s, opacity 0.2s;
+    }
+    .rbtn:active { transform: scale(0.98); }
+    /* "on" = this thing is on screen right now; pressing again hides it */
+    .rbtn.on { background: var(--red); border-color: var(--red); }
+    .rbtn.is-disabled { opacity: 0.32; pointer-events: none; }
+
+    /* ── RESULT ROWS (same look as the output's results panel) ── */
+    .results-rows { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+    .result-row {
+      display: flex; align-items: center; gap: 12px;
+      padding: 11px 14px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      animation: rowIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .result-row.first { background: rgba(255, 215, 0, 0.14); border-color: rgba(255, 215, 0, 0.45); }
+    .result-row.star  { background: rgba(255, 215, 0, 0.07); border-color: rgba(255, 215, 0, 0.28); }
+    .result-badge, .result-name {
+      font-family: "Barlow Condensed", sans-serif; font-weight: 900;
+      font-size: clamp(19px, 4vw, 26px); line-height: 1.1;
+    }
+    .result-badge { min-width: 2.3em; text-align: center; flex-shrink: 0; }
+    .result-name  { flex: 1; text-transform: uppercase; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .result-time {
+      font-family: "Barlow Condensed", sans-serif; font-weight: 700;
+      font-size: clamp(17px, 3.6vw, 23px);
+      color: rgba(255, 255, 255, 0.75); font-variant-numeric: tabular-nums; flex-shrink: 0;
+    }
+    @keyframes rowIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+    /* ── POLL BARS (same classes and look as the output) ── */
+    #pollBars { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+    .bar-row { display: flex; flex-direction: column; gap: 5px; }
+    .bar-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+    .bar-label, .bar-pct { font-family: "Barlow Condensed", sans-serif; font-size: clamp(18px, 3.8vw, 24px); text-transform: uppercase; }
+    .bar-label { font-weight: 700; flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-pct { font-weight: 900; color: var(--muted); flex-shrink: 0; }
+    .bar-track { height: 8px; background: rgba(255, 255, 255, 0.1); border-radius: 99px; overflow: hidden; }
+    .bar-fill { height: 100%; width: 0%; background: var(--red); border-radius: 99px; transition: width 0.7s cubic-bezier(0.22, 1, 0.36, 1); }
+
+    /* ── SKETCHERS ── */
+    .toggle-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 9px;
+      padding: 9px 14px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line);
+      font-family: "Barlow Condensed", sans-serif; font-weight: 900; font-size: 16px; letter-spacing: 0.05em;
+      cursor: pointer; touch-action: manipulation;
+    }
+    .pill.on { background: rgba(84, 209, 138, 0.16); border-color: var(--good); color: var(--good); }
+    .switch { appearance: none; -webkit-appearance: none; width: 42px; height: 24px; background: rgba(255,255,255,0.18); border-radius: 999px; position: relative; cursor: pointer; transition: .2s; flex-shrink: 0; }
+    .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: .2s; }
+    .switch:checked { background: var(--good); }
+    .switch:checked::after { transform: translateX(18px); }
+    .hint { font-size: 13px; line-height: 1.45; color: var(--muted); text-align: center; }
+
+    #drawGrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 12px;
+    }
+    .tile {
+      display: flex; flex-direction: column;
+      border-radius: 14px; overflow: hidden;
+      border: 2px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff; text-align: left; font: inherit; padding: 0;
+      cursor: pointer; touch-action: manipulation;
+      transition: border-color 0.15s, box-shadow 0.15s, transform 0.08s;
+      animation: rowIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .tile:active { transform: scale(0.98); }
+    .tile-img { position: relative; aspect-ratio: 3 / 4; background: #fff; }
+    .tile-img img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+    .tile-body { padding: 9px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+    .tile-name {
+      font-family: "Barlow Condensed", sans-serif; font-weight: 900; font-size: 19px; line-height: 1.1;
+      text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .tile-chips { display: flex; gap: 5px; flex-wrap: wrap; min-height: 21px; }
+    .chip {
+      display: none;
+      padding: 3px 8px; border-radius: 999px;
+      font-family: "Barlow Condensed", sans-serif; font-weight: 900; font-size: 12px; letter-spacing: 0.06em;
+    }
+    .chip.c-live    { background: var(--red); }
+    .chip.c-showing { background: var(--good); color: #09180f; }
+    .chip.c-camoff  { background: rgba(255,255,255,0.12); color: var(--muted); }
+    .tile.is-live    .c-live    { display: inline-block; }
+    .tile.is-showing .c-showing { display: inline-block; }
+    .tile.cam-off    .c-camoff  { display: inline-block; }
+    .tile.is-live    { border-color: var(--red); }
+    .tile.is-showing { border-color: var(--good); box-shadow: 0 0 0 3px rgba(84, 209, 138, 0.3); }
+
+    /* ── PASSWORD GATE ── */
+    #pwGate {
+      position: fixed; inset: 0; z-index: 9999;
+      background: #0a0a0a;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+      padding: 24px;
+    }
+    #pwGate.hidden { display: none; }
+    #pwGate h1 { font-family: "Barlow Condensed", sans-serif; font-weight: 900; font-size: 30px; letter-spacing: 2px; }
+    #pwGate p { font-size: 13px; color: rgba(255,255,255,0.45); }
+    #pwInput {
+      padding: 14px 18px; border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.07);
+      color: #fff; font-size: 18px; font-weight: 700; width: min(260px, 80vw); text-align: center; outline: none;
+      letter-spacing: 3px; font-family: "DM Sans", sans-serif;
+      -webkit-user-select: auto; user-select: auto;
+    }
+    #pwInput:focus { border-color: rgba(255,255,255,0.5); }
+    #pwSubmit {
+      padding: 13px 32px; border-radius: 12px; border: none;
+      background: var(--red); color: #fff;
+      font-family: "Barlow Condensed", sans-serif; font-weight: 900; font-size: 18px; letter-spacing: 1px;
+      cursor: pointer;
+    }
+    #pwError { font-size: 13px; color: #ff647c; opacity: 0; transition: opacity 0.2s; }
+    #pwError.show { opacity: 1; }
+  </style>
+</head>
+<body>
+
+<!-- PASSWORD GATE -->
+<div id="pwGate">
+  <h1>MANATEE RESULTS</h1>
+  <p>Anchors only</p>
+  <input id="pwInput" type="password" placeholder="••••••••" autocomplete="off">
+  <button id="pwSubmit">ENTER</button>
+  <div id="pwError">Incorrect password</div>
+</div>
+
+<div class="page">
+
+  <div class="wordmark">
+    <div class="header-accent"></div>
+    <img src="assets/mestv.png" alt="MES TV">
+    <div class="header-title">MANATEE RESULTS</div>
+    <div id="liveChip"><span class="live-dot"></span><span id="liveChipName"></span></div>
+  </div>
+
+  <div class="card">
+
+    <!-- Nothing running / fan cam off / an activity this page doesn't cover -->
+    <section class="view" id="vIdle">
+      <div class="waiting" id="idleText">WAITING FOR AN ACTIVITY</div>
+    </section>
+
+    <!-- ─── TRIVIA ─── -->
+    <section class="view" id="vTrivia">
+      <div class="eyebrow">QUESTION</div>
+      <div class="headline" id="tQuestion"></div>
+
+      <div class="private" id="tPrivate">
+        <div class="private-tag" id="tPrivateTag">ONLY YOU CAN SEE THIS</div>
+        <div class="private-row">
+          <span class="private-label">ANSWER</span>
+          <span class="private-value" id="tAnswer"></span>
+        </div>
+        <div class="private-row" id="tExtraRow">
+          <span class="private-label">⭐ EXTRA CREDIT</span>
+          <span class="private-value" id="tExtra"></span>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="rbtn is-disabled" id="tAnswerBtn" type="button">SHOW ANSWER</button>
+        <button class="rbtn is-disabled" id="tResultsBtn" type="button">REVEAL RESULTS</button>
+      </div>
+
+      <div class="divider"></div>
+      <div class="eyebrow">RESULTS</div>
+      <div class="count" id="tCount"></div>
+      <div class="results-rows" id="tRows"></div>
+    </section>
+
+    <!-- ─── POLLS — same look as the output ─── -->
+    <section class="view" id="vPolls">
+      <div class="eyebrow">POLL</div>
+      <div class="headline" id="pQuestion"></div>
+      <div class="divider"></div>
+      <div class="eyebrow">LIVE RESULTS</div>
+      <div id="pollBars"></div>
+      <div class="count" id="pCount"></div>
+    </section>
+
+    <!-- ─── SKETCHERS ─── -->
+    <section class="view" id="vDraw">
+      <div class="eyebrow">SKETCHERS</div>
+      <div class="headline" id="dPrompt"></div>
+      <div class="toggle-row">
+        <label class="pill" id="autoShowPill">
+          <input class="switch" type="checkbox" id="autoShowToggle">
+          AUTO-SHOW
+        </label>
+      </div>
+      <div class="hint" id="dHint"></div>
+      <div class="divider"></div>
+      <div class="count" id="dCount"></div>
+      <div id="drawGrid"></div>
+    </section>
+
+    <!-- ─── WHAT'S MY DOODLE? ─── -->
+    <section class="view" id="vDoodle">
+      <div class="eyebrow">WHAT'S MY DOODLE?</div>
+      <div class="headline" id="kHeadline"></div>
+      <div class="private" id="kPrivate">
+        <div class="private-tag">ONLY YOU CAN SEE THIS</div>
+        <div class="private-row">
+          <span class="private-label">THE WORD</span>
+          <span class="private-value" id="kWord"></span>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="eyebrow">CORRECT GUESSES</div>
+      <div class="results-rows" id="kRows"></div>
+    </section>
+
+  </div>
+</div>
+
+<script type="module">
+import { db } from "./firebase-config.js";
+import {
+  ref, onValue, onChildAdded, onChildChanged, onChildRemoved,
+  set, update, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/11.0.0/firebase-database.js";
+
+/* ── PASSWORD GATE ──
+ * Stored as a SHA-256 hash. Once entered it is remembered for this browser tab,
+ * so a refresh mid-show doesn't ask again. Nothing is read from Firebase until
+ * the password has been entered.
+ */
+const PW_HASH = "57543cf5134454ff40eaab4fa96b3e9d155603d82a22d8866720e19798eecf5e";
+const PW_KEY  = "fanCamResultsOk";
+
+async function sha256(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+const pwGate   = document.getElementById("pwGate");
+const pwInput  = document.getElementById("pwInput");
+const pwSubmit = document.getElementById("pwSubmit");
+const pwError  = document.getElementById("pwError");
+
+function unlock() {
+  pwGate.classList.add("hidden");
+  start();
+}
+async function checkPassword() {
+  if (await sha256(pwInput.value) === PW_HASH) {
+    try { sessionStorage.setItem(PW_KEY, PW_HASH); } catch (e) { /* private mode — fine */ }
+    unlock();
+  } else {
+    pwError.classList.add("show");
+    pwInput.value = "";
+    setTimeout(() => pwError.classList.remove("show"), 2000);
+  }
+}
+pwSubmit.addEventListener("click", checkPassword);
+pwInput.addEventListener("keydown", e => { if (e.key === "Enter") checkPassword(); });
+
+/* ── ELEMENTS ── */
+const $ = id => document.getElementById(id);
+const views = { idle: $("vIdle"), trivia: $("vTrivia"), polls: $("vPolls"), draw: $("vDraw"), doodle: $("vDoodle") };
+
+/* ── STATE — a mirror of what Firebase holds; nothing here is calculated ── */
+const s = {
+  fanCamOn: true,
+  gameMode: false,
+  autoShow: true,
+  live: null,                  // userKey of whoever is live
+  participants: {},            // { userKey: { name, cameraActive, … } }
+  mode: { trivia: false, polls: false, draw: false, doodle: false, wordle: false },
+  trivia: { question: {}, correct: {}, extra: {}, board: null, resultsShown: false },
+  polls:  { question: {}, options: {}, totals: {} },
+  draw:   { prompt: {}, subs: {}, reveal: {} },
+  doodle: { phase: null, lb: [], startedAt: 0, drawer: null, word: "" },
+};
+
+/* ── SMALL HELPERS (display formatting only) ── */
+const asList = v => v ? (Array.isArray(v) ? v.filter(Boolean) : Object.values(v)) : [];
+const nameOf = uid => s.participants[uid]?.name || "";
+const MEDALS = ["🥇", "🥈", "🥉"];
+function ordinal(n) {
+  const v = n % 100;
+  if (v >= 11 && v <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10] || "th"}`;
+}
+// "3.2s", "25.1s", "1m3.4s" — same format control uses
+function fmtElapsed(ms) {
+  const tenths = Math.max(0, Math.round(ms / 100));
+  const mins   = Math.floor(tenths / 600);
+  const secs   = ((tenths % 600) / 10).toFixed(1);
+  return mins ? `${mins}m${secs}s` : `${secs}s`;
+}
+
+/* ── RESULT ROWS ──
+ * Keyed update: rows already on screen stay put, and a new row slides in at its
+ * place — so results "pop in" one by one, and the ⭐ row can arrive between
+ * 1st and 2nd without the whole list redrawing.
+ */
+function renderRows(container, list, emptyText) {
+  if (!list.length) {
+    if (!container.querySelector(".waiting") || container.querySelector(".result-row")) {
+      container.innerHTML = `<div class="waiting"></div>`;
+    }
+    container.querySelector(".waiting").textContent = emptyText;
+    return;
+  }
+  const waiting = container.querySelector(".waiting");
+  if (waiting) waiting.remove();
+  const existing = new Map([...container.querySelectorAll(".result-row")].map(r => [r.dataset.uid, r]));
+  let cursor = container.firstElementChild;
+  for (const e of list) {
+    const key = String(e.uid);
+    let row = existing.get(key);
+    if (row) {
+      existing.delete(key);
+    } else {
+      row = document.createElement("div");
+      row.className = "result-row";
+      row.dataset.uid = key;
+      for (const cls of ["result-badge", "result-name", "result-time"]) {
+        const span = document.createElement("span"); span.className = cls; row.appendChild(span);
+      }
+    }
+    row.classList.toggle("first", e.rank === 1);
+    row.classList.toggle("star",  !e.rank && !!e.star);
+    row.children[0].textContent = e.badge || "";
+    row.children[1].textContent = e.name  || "";
+    row.children[2].textContent = e.time  || "";
+    if (row === cursor) cursor = cursor.nextElementSibling;
+    else container.insertBefore(row, cursor);
+  }
+  for (const r of existing.values()) r.remove();
+}
+
+/* ── WHICH VIEW ── */
+function currentView() {
+  if (!s.fanCamOn)    return "idle";
+  if (s.mode.polls)   return "polls";
+  if (s.mode.trivia)  return "trivia";
+  if (s.mode.draw)    return "draw";
+  if (s.mode.doodle)  return "doodle";
+  return "idle";
+}
+function paintView() {
+  const v = currentView();
+  for (const [k, el] of Object.entries(views)) el.classList.toggle("show", k === v);
+  if (v === "idle") {
+    $("idleText").textContent =
+      !s.fanCamOn     ? "FAN CAM IS OFF" :
+      s.mode.wordle   ? "WORDLE IN PROGRESS" :
+                        "WAITING FOR AN ACTIVITY";
+  }
+  paintLiveChip();
+}
+function paintLiveChip() {
+  const name = s.live && !s.gameMode ? nameOf(s.live) : "";
+  $("liveChip").classList.toggle("show", !!name);
+  $("liveChipName").textContent = name ? `LIVE · ${name}` : "";
+}
+
+/* ── TRIVIA ── */
+const questionOut = () => !!(s.trivia.question.show && s.trivia.question.text);
+
+function paintTrivia() {
+  const out   = questionOut();
+  const board = s.trivia.board || {};
+  const list  = asList(board.list);
+
+  $("tQuestion").textContent = out ? s.trivia.question.text : "WAITING FOR THE QUESTION";
+
+  // The answers — private until SHOW ANSWER is pressed
+  const hasAnswer = out && !!s.trivia.correct.text;
+  $("tPrivate").style.display = hasAnswer ? "" : "none";
+  $("tAnswer").textContent = s.trivia.correct.text || "";
+  $("tExtraRow").style.display = s.trivia.extra.text ? "" : "none";
+  $("tExtra").textContent = s.trivia.extra.text || "";
+  const answerShown = s.trivia.correct.show === true;
+  $("tPrivateTag").textContent = answerShown ? "THE ANSWER IS ON SCREEN NOW" : "ONLY YOU CAN SEE THIS";
+
+  // Buttons follow what Firebase says is showing, so they match control's
+  const aBtn = $("tAnswerBtn");
+  aBtn.textContent = answerShown ? "HIDE ANSWER" : "SHOW ANSWER";
+  aBtn.classList.toggle("on", answerShown);
+  aBtn.classList.toggle("is-disabled", !hasAnswer && !answerShown);
+
+  const rShown = s.trivia.resultsShown;
+  const rBtn = $("tResultsBtn");
+  rBtn.textContent = rShown ? "HIDE RESULTS" : "REVEAL RESULTS";
+  rBtn.classList.toggle("on", rShown);
+  rBtn.classList.toggle("is-disabled", !rShown && !(out && list.length)); // needs at least one right answer
+
+  $("tCount").textContent = out && typeof board.total === "number"
+    ? `${board.answered || 0} OF ${board.total} ANSWERED`
+    : "";
+  renderRows($("tRows"), out ? list : [], out ? "WAITING ON CORRECT ANSWERS…" : "RESULTS WILL APPEAR HERE");
+}
+
+// Each press writes an explicit "show" or "hide" (never "flip"), so an anchor
+// and the control room pressing at the same moment can't cancel each other.
+$("tAnswerBtn").addEventListener("click", () => {
+  const show = !(s.trivia.correct.show === true);
+  update(ref(db, "trivia/correct"), { show }).catch(() => {});
+});
+// Only the flag is written here. Control sees it and does the rest: puts 1st
+// place live and pauses auto-live so the camera stays on the winner.
+$("tResultsBtn").addEventListener("click", () => {
+  set(ref(db, "trivia/results"), s.trivia.resultsShown ? null : { show: true }).catch(() => {});
+});
+
+/* ── POLLS ── */
+let pollBarKeys = "";
+function paintPolls() {
+  const q = s.polls.question;
+  const out = !!(q.show && q.text);
+  $("pQuestion").textContent = out ? q.text : "WAITING FOR THE POLL";
+  const bars = $("pollBars");
+  const keys = Object.keys(s.polls.options).sort((a, b) => (s.polls.options[a]?.order ?? 0) - (s.polls.options[b]?.order ?? 0));
+  if (!out || !keys.length) { bars.innerHTML = ""; pollBarKeys = ""; $("pCount").textContent = ""; return; }
+
+  // Build the rows once per poll; after that only the widths change, so the bars animate
+  const sig = keys.map(k => `${k}:${s.polls.options[k]?.label}`).join("|");
+  if (sig !== pollBarKeys) {
+    pollBarKeys = sig;
+    bars.innerHTML = "";
+    for (const k of keys) {
+      const row = document.createElement("div");
+      row.className = "bar-row";
+      row.dataset.key = k;
+      row.innerHTML = `<div class="bar-top"><span class="bar-label"></span><span class="bar-pct">0%</span></div><div class="bar-track"><div class="bar-fill"></div></div>`;
+      row.querySelector(".bar-label").textContent = s.polls.options[k]?.label || k;
+      bars.appendChild(row);
+    }
+  }
+  const total = keys.reduce((sum, k) => sum + (s.polls.totals[k] || 0), 0);
+  for (const row of bars.children) {
+    const votes = s.polls.totals[row.dataset.key] || 0;
+    const pct = total > 0 ? Math.round((votes / total) * 100) : 0;
+    row.querySelector(".bar-pct").textContent = `${pct}%`;
+    row.querySelector(".bar-fill").style.width = `${pct}%`;
+  }
+  $("pCount").textContent = total ? `${total} VOTE${total === 1 ? "" : "S"}` : "WAITING ON VOTES…";
+}
+
+/* ── SKETCHERS ──
+ * A tile appears for each class as their drawing comes in (the blank TIME'S UP
+ * placeholders are not shown). Tapping a tile:
+ *
+ *   AUTO-SHOW on  → 1st tap: class goes live and their drawing shows
+ *                   next tap: hide the drawing · next: show it again …
+ *   AUTO-SHOW off → 1st tap: class goes live (nothing shown — suspense)
+ *                   2nd tap: show their drawing · 3rd: hide it …
+ *
+ * Going live only writes who is live (plus a stamp so control can pause
+ * auto-live). Whether the drawing shows with it is decided by control, the one
+ * decision-maker. If a class's camera is off, or game mode is on, there is no
+ * feed to switch to, so a tap just shows / hides the drawing.
+ */
+const drawGrid = $("drawGrid");
+const tiles = new Map(); // userKey → tile element
+
+function realSubs() {
+  return Object.entries(s.draw.subs)
+    .filter(([, d]) => d?.data && !d.timesUp)
+    .sort((a, b) => (a[1].timestamp || 0) - (b[1].timestamp || 0));
+}
+function paintDraw() {
+  const p = s.draw.prompt;
+  const out = !!(p.show && p.text);
+  $("dPrompt").textContent = out ? p.text : "WAITING FOR THE PROMPT";
+
+  $("autoShowToggle").checked = s.autoShow;
+  $("autoShowPill").classList.toggle("on", s.autoShow);
+  $("dHint").textContent = s.gameMode
+    ? "Tap a drawing to show it on screen. Tap it again to hide it."
+    : s.autoShow
+      ? "Tap a class to put them live and show their drawing. Tap again to hide the drawing."
+      : "Tap a class once to put them live, again to show their drawing, and again to hide it.";
+
+  const subs = realSubs();
+  const total = Object.keys(s.participants).length;
+  $("dCount").textContent = subs.length
+    ? `${subs.length} OF ${total} DRAWING${total === 1 ? "" : "S"} IN`
+    : "";
+
+  if (!subs.length) {
+    tiles.clear();
+    drawGrid.innerHTML = "";
+    drawGrid.style.display = "block";
+    drawGrid.innerHTML = `<div class="waiting">${out ? "WAITING ON DRAWINGS…" : "DRAWINGS WILL APPEAR HERE"}</div>`;
+    return;
+  }
+  drawGrid.style.display = "";
+  const waiting = drawGrid.querySelector(".waiting");
+  if (waiting) waiting.remove();
+
+  const seen = new Set();
+  for (const [uid, d] of subs) {
+    seen.add(uid);
+    let tile = tiles.get(uid);
+    if (!tile) {
+      tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "tile";
+      tile.dataset.uid = uid;
+      tile.innerHTML = `
+        <div class="tile-img"><img alt=""></div>
+        <div class="tile-body">
+          <div class="tile-name"></div>
+          <div class="tile-chips">
+            <span class="chip c-live">● LIVE</span>
+            <span class="chip c-showing">ON SCREEN</span>
+            <span class="chip c-camoff">CAM OFF</span>
+          </div>
+        </div>`;
+      tile.addEventListener("click", () => tapTile(uid));
+      tiles.set(uid, tile);
+    }
+    const img = tile.querySelector("img");
+    if (img.dataset.src !== d.data) { img.src = d.data; img.dataset.src = d.data; } // only when the drawing changed
+    tile.querySelector(".tile-name").textContent = nameOf(uid) || "CLASS";
+    tile.classList.toggle("is-live",    !s.gameMode && s.live === uid);
+    tile.classList.toggle("is-showing", s.draw.reveal[uid]?.show === true);
+    tile.classList.toggle("cam-off",    !s.gameMode && !s.participants[uid]?.cameraActive);
+    drawGrid.appendChild(tile); // keeps tiles in submission order; moving a node doesn't reload its image
+  }
+  for (const [uid, tile] of tiles) if (!seen.has(uid)) { tile.remove(); tiles.delete(uid); }
+}
+
+function tapTile(uid) {
+  const showing = s.draw.reveal[uid]?.show === true;
+  const canGoLive = !s.gameMode && !!s.participants[uid]?.cameraActive;
+
+  // Not live yet (and able to be): put them live. Control decides whether the
+  // drawing shows with it (AUTO-SHOW) and pauses auto-live.
+  if (canGoLive && s.live !== uid) {
+    update(ref(db), { "live/activeUser": uid, "anchor/pickAt": serverTimestamp() }).catch(() => {});
+    return;
+  }
+  // Already live (or no feed to switch to): show / hide their drawing.
+  // Showing replaces whatever drawing was up, in one write.
+  set(ref(db, "drawing/reveal"), showing ? null : { [uid]: { show: true } }).catch(() => {});
+}
+
+$("autoShowToggle").addEventListener("change", e => {
+  set(ref(db, "meta/revealMode"), e.target.checked).catch(() => {});
+});
+
+/* ── WHAT'S MY DOODLE? ── */
+function paintDoodle() {
+  const d = s.doodle;
+  const drawer = d.drawer ? nameOf(d.drawer) : "";
+  $("kHeadline").textContent =
+    d.phase === "results" ? "ROUND OVER" :
+    d.phase === "playing" ? (drawer ? `${drawer} IS DRAWING` : "ROUND IN PROGRESS") :
+                            "WAITING FOR THE ROUND TO START";
+  $("kPrivate").style.display = d.word && d.phase ? "" : "none";
+  $("kWord").textContent = d.word || "";
+
+  const list = d.phase ? d.lb.map((e, i) => ({
+    uid:   e.userKey,
+    name:  e.name,
+    rank:  i + 1,
+    badge: i < 3 ? MEDALS[i] : ordinal(i + 1),
+    time:  (typeof e.ts === "number" && d.startedAt && e.ts >= d.startedAt) ? fmtElapsed(e.ts - d.startedAt) : "",
+  })) : [];
+  renderRows($("kRows"), list, d.phase ? "WAITING ON CORRECT GUESSES…" : "RESULTS WILL APPEAR HERE");
+}
+
+/* ── PAINT EVERYTHING ── */
+function paint() {
+  paintView();
+  paintTrivia();
+  paintPolls();
+  paintDraw();
+  paintDoodle();
+}
+
+/* ── FIREBASE LISTENERS — attached only after the password is entered ── */
+let started = false;
+function start() {
+  if (started) return;
+  started = true;
+  const on = (path, apply) => onValue(ref(db, path), snap => { apply(snap.val()); paint(); });
+
+  on("meta/fanCamOn",   v => { s.fanCamOn = v !== false; });
+  on("meta/gameMode",   v => { s.gameMode = v === true; });
+  on("meta/revealMode", v => { s.autoShow = v !== false; });   // AUTO-SHOW: on unless switched off
+  on("live/activeUser", v => { s.live = v || null; });
+  on("participants",    v => { s.participants = v || {}; });   // names + camera on/off — small text
+
+  on("trivia/mode",   v => { s.mode.trivia = v === true; });
+  on("polls/mode",    v => { s.mode.polls  = v === true; });
+  on("drawing/mode",  v => { s.mode.draw   = v === true; });
+  on("skribbl/mode",  v => { s.mode.doodle = v === true; });
+  on("wordle/mode",   v => { s.mode.wordle = v === true; });
+
+  on("trivia/question", v => { s.trivia.question = v || {}; });
+  on("trivia/correct",  v => { s.trivia.correct  = v || {}; });
+  on("trivia/extra",    v => { s.trivia.extra    = v || {}; });
+  on("trivia/board",    v => { s.trivia.board    = v; });
+  on("trivia/results",  v => { s.trivia.resultsShown = v?.show === true; });
+
+  on("polls/question", v => { s.polls.question = v || {}; });
+  on("polls/options",  v => { s.polls.options  = v || {}; });
+  on("polls/totals",   v => { s.polls.totals   = v || {}; });
+
+  on("drawing/prompt", v => { s.draw.prompt = v || {}; });
+  on("drawing/reveal", v => { s.draw.reveal = v || {}; });
+  // Drawings: one listener per event type, so each drawing is downloaded once
+  const subsRef = ref(db, "drawing/submissions");
+  onChildAdded(subsRef,   snap => { s.draw.subs[snap.key] = snap.val(); paint(); });
+  onChildChanged(subsRef, snap => { s.draw.subs[snap.key] = snap.val(); paint(); });
+  onChildRemoved(subsRef, snap => { delete s.draw.subs[snap.key]; paint(); });
+
+  on("skribbl/phase",       v => { s.doodle.phase = v; });
+  on("skribbl/startedAt",   v => { s.doodle.startedAt = v || 0; });
+  on("skribbl/drawer",      v => { s.doodle.drawer = v || null; });
+  on("skribbl/word",        v => { s.doodle.word = v || ""; });
+  on("skribbl/leaderboard", v => { s.doodle.lb = asList(v).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)); });
+
+  paint();
+}
+
+/* Remembered for this tab → skip the gate after a refresh */
+let remembered = null;
+try { remembered = sessionStorage.getItem(PW_KEY); } catch (e) { /* ignore */ }
+if (remembered === PW_HASH) unlock();
+</script>
+</body>
+</html>
