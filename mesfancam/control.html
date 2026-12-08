@@ -482,6 +482,12 @@
           <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin-top:2px;">extra credit answer <span style="text-transform:none;letter-spacing:0;opacity:.7;">(optional)</span></div>
           <input id="extraInput" class="input" placeholder="Type the full answer…" autocomplete="off">
 
+          <!-- Optional. Other wordings that count as plain correct (no ⭐), separated
+               by commas — e.g. "stocking, christmas stockings, a christmas stocking".
+               Fill it in before pressing SEND. -->
+          <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin-top:2px;">we'll also accept <span style="text-transform:none;letter-spacing:0;opacity:.7;">(optional — separate with commas)</span></div>
+          <input id="acceptInput" class="input" placeholder="stocking, christmas stockings…" autocomplete="off">
+
           <div class="reveal-row" style="margin-top:4px;">
             <button id="revealCorrectBtn" class="disabled" style="font-size:12px;">SHOW ANSWER</button>
             <button id="resetTriviaBtn" class="btn-ghost" style="font-size:12px;opacity:0.6;">RESET</button>
@@ -773,7 +779,7 @@ turnOffFanCamBtn.addEventListener("click", async () => {
   state.participants = {}; state.selfies = {}; state.answers = {};
   state.pollVotes = {}; state.currentLiveUser = null; state.cardRefs = {};
   els.grid.innerHTML = `<div class="empty">Session ended. Ready for next time.</div>`;
-  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = "";
+  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = ""; els.acceptInput.value = "";
   els.pollQuestion.value = ""; state.draftPollOptions = ["",""]; renderPollDraft();
   updateStats(); updateWinnerStat();
   fanCamOffScreen.classList.add("show");
@@ -894,6 +900,7 @@ const els = {
   revealCorrectBtn:document.getElementById("revealCorrectBtn"),
   resetTriviaBtn: document.getElementById("resetTriviaBtn"),
   extraInput:       document.getElementById("extraInput"),
+  acceptInput:      document.getElementById("acceptInput"),
   revealResultsBtn: document.getElementById("revealResultsBtn"),
   pollQuestion:   document.getElementById("pollQuestion"),
   pollOptions:    document.getElementById("pollOptions"),
@@ -921,6 +928,7 @@ const state = {
   skribblLb: [],            // doodle leaderboard as Firebase holds it: [{ userKey, name, rank, ts }]
   drawPromptActive: false,  // true while a Sketchers prompt is out
   listLiveUid: null,        // who is live right now (for highlighting list rows)
+  triviaAccept: [],           // "we'll also accept" wordings, normalised
   triviaExtra: "",            // extra credit answer, normalised ("" = none set)
   triviaCorrectShown: false,  // is the correct answer showing on the output?
   triviaResultsShown: false,  // is the results panel showing on the output?
@@ -1355,6 +1363,7 @@ function answerKind(answer) {
   if (!a) return "wrong";
   if (state.triviaExtra && a === state.triviaExtra) return "extra";
   if (state.triviaCorrect && a === state.triviaCorrect) return "correct";
+  if (state.triviaAccept.includes(a)) return "correct";   // "we'll also accept"
   return "wrong";
 }
 
@@ -2052,7 +2061,7 @@ els.endSessionBtn.onclick = async () => {
   state.participants = {}; state.selfies = {}; state.answers = {};
   state.pollVotes = {}; state.currentLiveUser = null; state.cardRefs = {};
   els.grid.innerHTML = `<div class="empty">Session ended. Ready for next time.</div>`;
-  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = "";
+  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = ""; els.acceptInput.value = "";
   els.pollQuestion.value = ""; state.draftPollOptions = ["",""]; renderPollDraft();
   updateStats(); updateWinnerStat();
 };
@@ -2082,6 +2091,7 @@ els.sendQuestionBtn.onclick = async () => {
   const a = els.correctInput.value.trim();
   if (!q || !a) return;
   const ec = els.extraInput.value.trim();
+  const also = els.acceptInput.value.trim();
   // Sending while a question is still out (or old answers are still stored):
   // run the reset first so nothing from the last question carries over.
   // Firebase applies one page's writes in the order they were made, so the
@@ -2091,7 +2101,7 @@ els.sendQuestionBtn.onclick = async () => {
     await set(ref(db,"trivia/reveal"), { __reset: Date.now() });
   }
   // Write answer first (hidden), then show question
-  await update(ref(db,"trivia"), { correct: { text: a, show: false }, extra: ec ? { text: ec } : null });
+  await update(ref(db,"trivia"), { correct: { text: a, show: false }, extra: ec ? { text: ec } : null, accept: also ? { text: also } : null });
   await update(ref(db,"trivia"), { question: { text: q, show: true }, sentAt: serverTimestamp() });
   flashSent(els.sendQuestionBtn);
   els.revealCorrectBtn.classList.remove("disabled");
@@ -2118,9 +2128,9 @@ els.revealResultsBtn.onclick = async () => {
 };
 
 els.resetTriviaBtn.onclick = async () => {
-  await update(ref(db,"trivia"), { question:{text:"",show:false}, correct:{text:"",show:false}, answers:null, sentAt:null, extra:null, results:null, board:null });
+  await update(ref(db,"trivia"), { question:{text:"",show:false}, correct:{text:"",show:false}, answers:null, sentAt:null, extra:null, accept:null, results:null, board:null });
   await set(ref(db,"trivia/reveal"), { __reset: Date.now() });
-  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = "";
+  els.questionInput.value = ""; els.correctInput.value = ""; els.extraInput.value = ""; els.acceptInput.value = "";
   els.revealCorrectBtn.classList.add("disabled");
   updateSendState();
   updateWinnerStat();
@@ -3571,6 +3581,16 @@ onValue(ref(db,"trivia/extra"), snap => {
   const v = snap.val() || {};
   state.triviaExtra = v.text ? normAns(v.text) : "";
   if (v.text && document.activeElement !== els.extraInput) els.extraInput.value = v.text;
+  updateWinnerStat();
+  queueGridSync();
+});
+
+/* ── "WE'LL ALSO ACCEPT" — comma-separated wordings that count as correct ── */
+onValue(ref(db,"trivia/accept"), snap => {
+  const v = snap.val() || {};
+  state.triviaAccept = String(v.text || "").split(",").map(normAns).filter(Boolean);
+  if (v.text && document.activeElement !== els.acceptInput) els.acceptInput.value = v.text;
+  Object.keys(state.participants).forEach(patchCard);
   updateWinnerStat();
   queueGridSync();
 });
